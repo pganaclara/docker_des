@@ -1,25 +1,24 @@
 # =============================================================================
-# docker_des — distributed homomorphic DES supervisors, one per container
+# docker_des — des_split on N containers: the plant and M supervisor nodes
 # =============================================================================
 # Every node is a container on one bridge network ("cell"), the software
 # equivalent of the ESP32 boards on one Wi-Fi access point. They talk UDP only:
-# multicast to 239.192.7.1:5077 (RFC 1112), as the boards do.
+# multicast to 239.192.7.1:5079 (RFC 1112), as the boards do.
 #
 # Normally driven by scripts/run.sh, which picks a scenario file:
-#   scripts/run.sh scenarios/fms-7.env      # FMS, one container per supervisor
+#   scripts/run.sh scenarios/fms-lmod-7.env
 #
-# By hand (start ONLY node1..nodeN, N = DES_NUM_NODES of the scenario):
-#   docker compose --env-file scenarios/fms-2.env build
-#   docker compose --env-file scenarios/fms-2.env up node1 node2
+# By hand (start ONLY node0..nodeM, M = DES_SUP_NODES of the scenario):
+#   docker compose --env-file scenarios/ct2-lmod-2.env up node0 node1 node2
 #
-# Services node1..node7 exist so that any N up to 7 can be started; the image
-# only carries binaries for 1..DES_NUM_NODES and refuses the others. For more
-# than 7 nodes, add services following the same pattern.
+# node0 is the plant; node1..node8 are supervisor nodes. Each container mounts
+# only its own identity key (secret "id") and every node's public key ("pubs"),
+# made by scripts/make_keys.py.
 # =============================================================================
 name: docker-des
 
 x-node: &node
-  image: docker-des:${DES_PROBLEM:-fms}-${DES_NUM_NODES:-7}n-${DES_FAMILY:-LMOD}-r${DES_ROUNDS:-5}-w${DES_WORK_MS:-0}${DES_TAG_SUFFIX:-}
+  image: docker-des:phe
   build:
     context: .
     # "host" lets apt reach a proxy on 127.0.0.1 during the build; the default
@@ -27,42 +26,48 @@ x-node: &node
     network: ${DES_BUILD_NETWORK:-default}
     args:
       UBUNTU_IMAGE: ${UBUNTU_IMAGE:-ubuntu:26.04}
-      DES_PROBLEM: ${DES_PROBLEM:-fms}
-      DES_NUM_NODES: ${DES_NUM_NODES:-7}
-      DES_FAMILY: ${DES_FAMILY:-LMOD}
-      DES_ROUNDS: ${DES_ROUNDS:-5}
-      DES_WORK_MS: ${DES_WORK_MS:-0}
-      DES_EXTRA_FLAGS: ${DES_EXTRA_FLAGS:-}
   environment:
-    DES_LINGER_MS: ${DES_LINGER_MS:-10000}
-    DES_RUN_TIMEOUT_S: ${DES_RUN_TIMEOUT_S:-900}
-    # Every decryption takes what it takes on an ESP32-S3 (69 ms) unless
-    # overridden; 0 = the PC's own speed.
-    DES_EMU_SCALARMUL_MS: ${DES_EMU_SCALARMUL_MS:-69}
-    # Seed of the injected frame loss (loss scenarios); empty = a fresh one.
-    DES_LOSS_SEED: ${DES_LOSS_SEED:-}
-  secrets:
-    - des_auth_key
+    DES_PROBLEM: ${DES_PROBLEM:-cluster_tool_2}
+    DES_FAMILY: ${DES_FAMILY:-LMOD}
+    DES_SUP_NODES: ${DES_SUP_NODES:-2}
+    DES_NODE_MAP: ${DES_NODE_MAP:-}
+    DES_STEPS: ${DES_STEPS:-0}
+    DES_SEED: ${DES_SEED:-1}
+    DES_EMU_MUL_MS: ${DES_EMU_MUL_MS:-0}
+    DES_EMU_ADD_MS: ${DES_EMU_ADD_MS:-0}
+    DES_PACE_US: ${DES_PACE_US:-200}
+    DES_LOSS_PCT: ${DES_LOSS_PCT:-0}
+    DES_LINGER_MS: ${DES_LINGER_MS:-5000}
+    DES_RUN_TIMEOUT_S: ${DES_RUN_TIMEOUT_S:-7200}
   networks:
     - cell
-  # One CPU per node, like one core per board in the ESP32 testbed.
+  # One CPU per node, like one core per board.
   cpus: ${DES_CPUS:-1.0}
   restart: "no"
 
 services:
-  node1: { <<: *node, hostname: node1, command: ["1"] }
-  node2: { <<: *node, hostname: node2, command: ["2"] }
-  node3: { <<: *node, hostname: node3, command: ["3"] }
-  node4: { <<: *node, hostname: node4, command: ["4"] }
-  node5: { <<: *node, hostname: node5, command: ["5"] }
-  node6: { <<: *node, hostname: node6, command: ["6"] }
-  node7: { <<: *node, hostname: node7, command: ["7"] }
+  node0: { <<: *node, hostname: node0, command: ["0"], secrets: [{ source: id_node0, target: id }, pubs] }
+  node1: { <<: *node, hostname: node1, command: ["1"], secrets: [{ source: id_node1, target: id }, pubs] }
+  node2: { <<: *node, hostname: node2, command: ["2"], secrets: [{ source: id_node2, target: id }, pubs] }
+  node3: { <<: *node, hostname: node3, command: ["3"], secrets: [{ source: id_node3, target: id }, pubs] }
+  node4: { <<: *node, hostname: node4, command: ["4"], secrets: [{ source: id_node4, target: id }, pubs] }
+  node5: { <<: *node, hostname: node5, command: ["5"], secrets: [{ source: id_node5, target: id }, pubs] }
+  node6: { <<: *node, hostname: node6, command: ["6"], secrets: [{ source: id_node6, target: id }, pubs] }
+  node7: { <<: *node, hostname: node7, command: ["7"], secrets: [{ source: id_node7, target: id }, pubs] }
+  node8: { <<: *node, hostname: node8, command: ["8"], secrets: [{ source: id_node8, target: id }, pubs] }
 
 networks:
   cell:
     driver: bridge
 
 secrets:
-  des_auth_key:
-    # 64 hex characters; scripts/gen-key.sh creates it. Never committed.
-    file: ./secrets/des_auth_key
+  id_node0: { file: ./secrets/id_node0 }
+  id_node1: { file: ./secrets/id_node1 }
+  id_node2: { file: ./secrets/id_node2 }
+  id_node3: { file: ./secrets/id_node3 }
+  id_node4: { file: ./secrets/id_node4 }
+  id_node5: { file: ./secrets/id_node5 }
+  id_node6: { file: ./secrets/id_node6 }
+  id_node7: { file: ./secrets/id_node7 }
+  id_node8: { file: ./secrets/id_node8 }
+  pubs:     { file: ./secrets/pubs }

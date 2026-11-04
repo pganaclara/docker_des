@@ -1,18 +1,16 @@
 # syntax=docker/dockerfile:1
 # =============================================================================
-# docker_des — one DES supervisor node per container
+# docker_des — one node of des_split per container
 # =============================================================================
-# The image carries one binary per node id, all compiled from the same engine
-# (engine/des_generic.h, byte-identical to the ESP32 build) with the same
-# settings except DES_NODE_ID. The container's `command` says which node it is.
+# The image carries one binary per supervisor header (engine/supervisor_data_*.h),
+# all compiled from the same engine with the same settings; the container's
+# environment says which problem, which deployment and which node it is
+# (compose.yaml, scenarios/*.env).
 #
-#   docker compose build                          (reads compose.yaml / .env)
-#   docker build -t docker-des --build-arg DES_NUM_NODES=2 .
+#   docker compose build            (or: docker build -t docker-des:phe .)
 #
-# Ubuntu 26.04 LTS because its libmbedtls-dev is 3.6.x — the same LTS branch
-# ESP-IDF 5.x, and so Arduino-ESP32 core 3.x, builds the boards with. Ubuntu
-# 24.04 ships mbedTLS 2.28, which cannot parse the compressed EC points the
-# engine stores its ciphertexts as.
+# Ubuntu 26.04 LTS because its libmbedtls-dev is 3.6.x, the LTS branch
+# ESP-IDF 5.x, and so the Arduino-ESP32 core 3.x, builds the boards with.
 # =============================================================================
 ARG UBUNTU_IMAGE=ubuntu:26.04
 
@@ -25,36 +23,25 @@ RUN apt-get update \
 WORKDIR /src
 COPY engine/ engine/
 COPY src/ src/
-# The engine must be the upstream file, unedited (engine/UPSTREAM.md).
+# The headers and the transport are the files of PHE-SCT and esp32_crypto (engine/UPSTREAM.md).
 RUN cd engine && sha256sum -c --quiet SHA256SUMS
 
-# Deployment. Every node of a cell must be built from the same values: the
-# engine hashes them into the configuration fingerprint in every frame.
-ARG DES_PROBLEM=fms
-ARG DES_NUM_NODES=7
-ARG DES_FAMILY=LMOD
-ARG DES_ROUNDS=5
-ARG DES_WORK_MS=0
-# Anything else the engine takes as a macro, e.g.
-#   "-DDES_SUP_NODE_MAP={1,1,2,2,3,3,4}"  "-DDES_BENCH_LOCKSTEP=1"
-ARG DES_EXTRA_FLAGS=""
+# NIST P-192, P-224 or P-256 (every node of a cell must use the same).
+ARG DES_CURVE=256
 
 RUN set -eu; mkdir -p /out; pids=""; \
-    for id in $(seq 1 "$DES_NUM_NODES"); do \
-      g++ -std=c++17 -O2 -Wall -Wextra -Iengine -Isrc \
-          -DDES_DATA_HEADER="\"supervisor_data_${DES_PROBLEM}.h\"" \
-          -DDES_NODE_ID="$id" -DDES_NUM_NODES="$DES_NUM_NODES" \
-          -DDES_FAMILY="DES_FAMILY_${DES_FAMILY}" \
-          -DDES_ROUNDS="$DES_ROUNDS" -DDES_WORK_MS="$DES_WORK_MS" \
-          $DES_EXTRA_FLAGS \
-          -o "/out/des_node$id" src/des_container_main.cpp \
-          -Wl,--wrap=mbedtls_ecp_mul -l:libmbedcrypto.a & \
+    for h in engine/supervisor_data_*.h; do \
+      p=$(basename "$h" .h); p=${p#supervisor_data_}; \
+      g++ -std=c++17 -O2 -Wall -Wextra -Iengine \
+          -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" -DDES_CURVE="$DES_CURVE" \
+          -o "/out/des_node_${p}" src/des_container_main.cpp \
+          -Wl,--wrap=mbedtls_ecp_mul -Wl,--wrap=mbedtls_ecp_muladd -l:libmbedcrypto.a & \
       pids="$pids $!"; \
     done; \
-    for p in $pids; do wait "$p"; done; \
-    { echo "DES_PROBLEM=$DES_PROBLEM"; echo "DES_NUM_NODES=$DES_NUM_NODES"; \
-      echo "DES_FAMILY=$DES_FAMILY"; echo "DES_ROUNDS=$DES_ROUNDS"; \
-      echo "DES_WORK_MS=$DES_WORK_MS"; echo "DES_EXTRA_FLAGS=$DES_EXTRA_FLAGS"; \
+    for x in $pids; do wait "$x"; done; \
+    { echo "DES_CURVE=$DES_CURVE"; \
+      echo "problems=$(cd /out && ls des_node_* | sed 's/des_node_//' | tr '\n' ' ')"; \
+      echo "engine=$(sha256sum engine/des_split.h | cut -c1-16)"; \
       echo "mbedtls=$(dpkg-query -W -f='${Version}' libmbedtls-dev)"; \
       echo "gxx=$(g++ -dumpfullversion)"; } > /out/BUILD_INFO; \
     cat /out/BUILD_INFO
@@ -67,6 +54,6 @@ COPY --from=build /out/ /opt/des/bin/
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/des-entrypoint
 # The node needs no privilege at all.
 USER des
-# The multicast group port (engine/des_transport.h).
-EXPOSE 5077/udp
+# The multicast group port (engine/des_split.h).
+EXPOSE 5079/udp
 ENTRYPOINT ["des-entrypoint"]
