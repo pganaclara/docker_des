@@ -142,9 +142,29 @@ comprometeu (parcela, cifração inicial, permutações, `Enc(0)` dos candidatos
 e das linhas, escalares `b`) e assina, a cada passo, uma cadeia SHA-256 sobre
 as mensagens trocadas com a planta; a planta confere cada assinatura contra o
 que recebeu antes de disparar o evento seguinte e imprime as linhas `[audit]`.
-Um auditor com a semente e as tabelas de um nó pode refazer as contas dele,
-como no PHE-SCT; o `audit.py` do PHE-SCT ainda não foi adaptado a este
-protocolo.
+
+Com `DES_AUDIT=1`, a planta guarda a **transcrição** da execução (`run.bin`:
+todo quadro que enviou e recebeu, cifrado como na rede) e, depois da execução,
+`des_audit` confere cada nó supervisor a partir da semente que ele imprime no
+resumo (dada só ao auditor):
+
+1. a semente abre o compromisso do `KEY` do nó (que também prende as suas
+   tabelas) e dá a sua parcela;
+2. o auditor **vira o nó**: com a semente, a chave conjunta e a chave de
+   sessão com a planta (que segue da parcela do nó e da parcela pública da
+   planta), alimenta o próprio motor, como nó j, com os quadros que a planta
+   lhe mandou, na ordem da transcrição, e compara o que o motor manda — cada
+   candidato, soma e parte de decifração, que a semente e as entradas fixam —
+   com o que o nó mandou;
+3. recalcula a cadeia de cada passo a partir das mensagens trocadas e a
+   compara com o registro que o nó assinou, conferindo a assinatura.
+
+Uma diferença em (2) é um desvio, que (3) torna inegável; uma mensagem que a
+transcrição não tem é uma lacuna. A planta não consegue adulterar a
+transcrição sem ser notada: o registro assinado por cada nó cobre o que ele
+mandou e o que recebeu. Num teste, um nó compilado para somar uma cifra de 1
+à sua primeira linha no passo 3 (`-DDES_TEST_CHEAT_STEP=3`) foi apontado pelo
+auditor nesse passo e nessa soma, com os 29 registros assinados batendo.
 
 ## 6. Custo de um passo
 

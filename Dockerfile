@@ -29,6 +29,7 @@ RUN cd engine && sha256sum -c --quiet SHA256SUMS
 # NIST P-192, P-224 or P-256 (every node of a cell must use the same).
 ARG DES_CURVE=256
 
+# Per header: the node (des_node_*) and the auditor (des_audit_*).
 RUN set -eu; mkdir -p /out; pids=""; \
     for h in engine/supervisor_data_*.h; do \
       p=$(basename "$h" .h); p=${p#supervisor_data_}; \
@@ -37,11 +38,15 @@ RUN set -eu; mkdir -p /out; pids=""; \
           -o "/out/des_node_${p}" src/des_container_main.cpp \
           -Wl,--wrap=mbedtls_ecp_mul -Wl,--wrap=mbedtls_ecp_muladd -l:libmbedcrypto.a & \
       pids="$pids $!"; \
+      g++ -std=c++17 -O2 -Wall -Wextra -Iengine \
+          -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" -DDES_CURVE="$DES_CURVE" \
+          -o "/out/des_audit_${p}" src/des_audit.cpp -l:libmbedcrypto.a & \
+      pids="$pids $!"; \
     done; \
     for x in $pids; do wait "$x"; done; \
     { echo "DES_CURVE=$DES_CURVE"; \
       echo "problems=$(cd /out && ls des_node_* | sed 's/des_node_//' | tr '\n' ' ')"; \
-      echo "engine=$(sha256sum engine/des_split.h | cut -c1-16)"; \
+      echo "engine=$(sha256sum engine/des_split.h | cut -c1-16) audit=$(sha256sum src/des_audit.cpp | cut -c1-16)"; \
       echo "mbedtls=$(dpkg-query -W -f='${Version}' libmbedtls-dev)"; \
       echo "gxx=$(g++ -dumpfullversion)"; } > /out/BUILD_INFO; \
     cat /out/BUILD_INFO

@@ -1795,6 +1795,15 @@ static void row_one() {
         else memcpy(part, acc, CELL_RAW);
         if (ret == 0) ret = cr_add_into(v, part);
     }
+#ifdef DES_TEST_CHEAT_STEP
+    // A test of the audit only: the node adds an encryption of 1 to the sum
+    // of its first row at one step, as a supervisor node that deviates would.
+    if (ret == 0 && s_k == DES_TEST_CHEAT_STEP && s_row_n == 0) {
+        uint8_t one[CELL_RAW];
+        ret = cr_enc(1, one);
+        if (ret == 0) ret = cr_add_into(v, one);
+    }
+#endif
     uint8_t* it = &s_sums[s_row_n * SUMS_ITEM];
     it[0] = (uint8_t)r;
     if (ret == 0) {

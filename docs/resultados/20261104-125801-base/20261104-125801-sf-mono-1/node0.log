@@ -1,0 +1,51 @@
+des_container: node 0, the plant and 1 supervisor node(s), MONO, data supervisor_data_small_factory.h, P-256
+[clear] the same factors unencrypted on this node: 0.16 us per step (400 steps of the trace)
+[net] UDP multicast 239.192.7.1:5079  ttl=1  frame=1400 B
+[split] PLANT node 0 of 2, epoch fa2d7383, config 196fb97f, P-256: MONO, 1 factor(s), 6 states, 4 events, 8 candidates and 2 rows per step
+[split] waiting for every node's key share...
+[split] every node's key share checked; joint key of 2 shares, transcript c0eb45b4306b6f39
+[split] the supervisor nodes encrypt their initial states; boot decisions
+
+-- Boot: decisions in the initial state --
+  [Oracle] e1:1 e3:0
+  [HE]     e1:1 e3:0
+  OK
+[audit] 1 0 4fd3629cff1464d34c668b20190d254eedfa6872e6c01edbf256d653b07620c4 6d1c24ed3efb2842ee8042a95d30aae3ce7de4d1c9f10b30bb5f509ce052a9d562d023432e110eb6f0e1bb5be239c9968b4bacf05111569b52a478fa748a1f2cfb34bddf343f3021b16a67ac205160951b758184d649c5e1f6b37ed418ed9d70
+
+-- Step 1 | Event: e1 (known to the plant only) --
+  [Oracle] e1:0 e3:0
+  [HE]     e1:0 e3:0
+  Time: 6.3 ms  (candidates 0.6 | re-randomize 0.8, all sent at 1.7 | sums at 2.2 | zero tests 2.6)  OK
+[audit] 1 1 9e83bbe26e5de7af3e33f5430f7e8079979f537085f22b588339f4a2e1744288 1db1bf0adcb92748379f331409e7211808a8c592bb267a20f191fd141318b3fde2c5a8a137101b4a89a5fa3cacc0c784ba11e191e6be4ec818146b7135b1e665ced158c2715e3ea64e2bfd02e436330ee2a1dbc216c2aa40db1f9ccdc39186f3
+
+-- Step 2 | Event: e2 (known to the plant only) --
+  [Oracle] e1:0 e3:1
+  [HE]     e1:0 e3:1
+  Time: 7.1 ms  (candidates 0.6 | re-randomize 0.8, all sent at 1.7 | sums at 2.2 | zero tests 3.2)  OK
+[audit] 1 2 bf95dcc28ff41e1dca6f3f28bbc7c0b8e8802069b8adeaa49718779b025db790 48d8b92389489987c885acaa65cdb52bda35b31d2eea5b9bdaa3a77377ebb6b64899549d5bf46a4e1822536a5c6c3e4ea05bf29c538e63b7e71c4cfd081b0da389d0a126a63346fec502faa28d80eec733ed8fcb8bf3644a5a8c6beacc08cb70
+
+-- Step 3 | Event: e3 (known to the plant only) --
+  [Oracle] e1:1 e3:0
+  [HE]     e1:1 e3:0
+  Time: 6.5 ms  (candidates 0.5 | re-randomize 0.9, all sent at 1.8 | sums at 2.2 | zero tests 2.1)  OK
+[audit] 1 3 ce8acd435318ff69c6962ab3cfd2d25d4e3f33c6381ffb2c5414eddb5e532534 3d7f9e6572bde9d4ecefbe80a62d21d3336e046457a4ca7a4bb8b4c1ce3138c21dbcd9712fcfb9b229200c9c0a1766de7abadeb6dd906eee9c20eeb6a09464ece662b2e542b4facd1609ac2aaec911965e2b43afe7ae72c63223bbfffd07a584
+
+-- Step 4 | Event: e4 (known to the plant only) --
+  [Oracle] e1:1 e3:0
+  [HE]     e1:1 e3:0
+  Time: 6.9 ms  (candidates 0.4 | re-randomize 1.0, all sent at 1.8 | sums at 2.4 | zero tests 2.7)  OK
+[audit] 1 4 b59108186547c1cc22df3afcf8c069361f32bdfc7dc2b856ace07cdab4ef0ca9 5fc5c3fd4bd7f654227c8dcb4cda0dc64ad03b126b068340dd7f57bc39b7a82d1ab9cca04ce019b19d9096a322ec92832187e5df3145a044b2038525dac2e624813666587e7892184f83521fd1fd6c6c6631b7efc8f760be9af9161f830db375
+
+============================================
+  SPLIT — plant node (its key share, the events, the decisions)
+============================================
+  supervisor  : MONO, supervisor_data_small_factory.h: 1 factor(s), 6 states, 4 events (2 controllable), 2 rows (0 with several factors)
+  nodes       : the plant and 1 supervisor node(s); key split 2 ways; NIST P-256
+  trace       : 4 of 4 steps (the header's); decisions PASS (5 steps checked, 0 failed)
+  per step    : 6.7 ms (sd 0.4, 6.3 .. 7.1), from the event to the decisions
+     candidates in 0.5 | re-randomizing 0.9 | sums 0.5 after the last new state | parts and zero tests 4.5, of it testing 2.7  (ms)
+  Enc(0)      : 24 drawn between events (1.23 ms each: 0.01 s to refill the 6 of a step), 0 during a step; each used once
+  frames      : 18 sent, 29 received, 0 resent, 0 NACKs sent, 0 failed authentication
+  audit       : 5 steps signed by the supervisor nodes and checked (the [audit] lines)
+============================================
+@@RESULT {"node":0,"role":"plant","nodes":2,"family":"MONO","data":"supervisor_data_small_factory.h","curve":256,"config":"196fb97f","factors":1,"states":6,"candidates":8,"rows":2,"veto_rows":0,"steps":4,"planner":false,"decisions":"PASS","checked":5,"failed":0,"step_ms":{"mean":6.720,"sd":0.358,"min":6.320,"max":7.112},"cand_ms":0.499,"rr_ms":0.876,"sums_ms":0.496,"parts_ms":4.472,"zt_ms":2.657,"pool":6,"enc0_idle":24,"enc0_idle_ms":1.2316,"enc0_step":0,"clear_us":0.158,"records":5,"ops":{"mul_idle":59,"add_idle":8,"ver_idle":7,"mul_step":8,"add_step":64,"ver_step":0},"emu_mul_ms":0.000,"emu_add_ms":0.000,"pace_us":200,"loss_pct":0,"tx":18,"rx":29,"resent":0,"nacks":0,"auth_bad":0,"halt":"","exit":0}

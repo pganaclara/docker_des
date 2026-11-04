@@ -36,6 +36,7 @@
 //   DES_EMU_ADD_MS     cost of a point addition, with its reads and writes, likewise (0: off)
 //   DES_PACE_US        pause after every frame sent (default 200; the ESP32 pauses 1000)
 //   DES_LOSS_PCT       percentage of the received frames dropped on purpose (a test of the resends)
+//   DES_RECORD         a file: every frame sent and received is written to it, for the audit
 //   DES_RUN_TIMEOUT_S  watchdog (default 7200)
 //   DES_LINGER_MS      how long the node keeps answering after the run (default 5000)
 //
@@ -184,6 +185,42 @@ extern "C" int __wrap_mbedtls_ecp_muladd(mbedtls_ecp_group* grp, mbedtls_ecp_poi
     return ret;
 }
 
+// ── 4. the transcript, for the audit (DES_RECORD) ───────────────────────────
+// Every frame the node sends and every frame it receives, with its time, as
+// it is on the wire (encrypted). On the plant, that is the whole run: every
+// frame goes from the plant to a supervisor node or back, and a frame the
+// plant missed and asked for again is there when it came. The plant cannot
+// alter it unseen: every supervisor node signs, at every step, a record of
+// what it sent and received. scripts/run.sh gives the plant's to des_audit.
+static FILE*    g_rec = nullptr;
+static uint64_t g_rec_t0 = 0;
+static bool (*g_real_send)(const void*, int);
+static bool (*g_real_poll)(void*, int);
+static void rec_write(const void* fr) {
+    uint64_t t = des_micros() - g_rec_t0;
+    fwrite(&t, 8, 1, g_rec); fwrite(fr, 1, DES_FRAME_BYTES, g_rec);
+}
+static bool rec_send(const void* fr, int len) {
+    bool ok = g_real_send(fr, len);
+    if (ok && len == DES_FRAME_BYTES) rec_write(fr);
+    return ok;
+}
+static bool rec_poll(void* fr, int len) {
+    bool ok = g_real_poll(fr, len);
+    if (ok && len == DES_FRAME_BYTES) rec_write(fr);
+    return ok;
+}
+static bool start_record(const char* path) {
+    g_rec = fopen(path, "wb");
+    if (!g_rec) { fprintf(stderr, "[record] cannot write %s: %s\n", path, strerror(errno)); return false; }
+    fwrite("DSPNREC1", 1, 8, g_rec);
+    g_rec_t0 = des_micros();
+    g_real_send = DES_TRANSPORT_IMPL.send; g_real_poll = DES_TRANSPORT_IMPL.poll;
+    DES_TRANSPORT_IMPL.send = rec_send; DES_TRANSPORT_IMPL.poll = rec_poll;
+    printf("des_container: recording every frame into %s (DES_RECORD)\n", path);
+    return true;
+}
+
 static void on_watchdog(int) {
     static const char msg[] = "\n[watchdog] the run did not finish within DES_RUN_TIMEOUT_S, exiting 4\n";
     ssize_t w = write(STDOUT_FILENO, msg, sizeof(msg) - 1);
@@ -274,12 +311,14 @@ int main(int argc, char** argv) {
                " %.2f ms, a point addition %.2f ms; frames paced %u us\n",
                g_emu_mul_us / 1000.0, g_emu_add_us / 1000.0, (unsigned)g_pace_us);
 
+    if (const char* r = getenv("DES_RECORD"); r && *r && !start_record(r)) return 3;
     if (split_setup(dep)) while (!g_done && !g_halt) split_loop();
 
     // Keep answering: a peer may still be asking for a frame, or for FIN.
     uint32_t linger = env_u32("DES_LINGER_MS", 5000), t0 = des_millis();
     while (des_millis() - t0 < linger) split_loop();
     alarm(0);
+    if (g_rec) fclose(g_rec);
 
     int code = g_halt ? (g_nkeys <= 1 && !g_keys_done ? 3 : 2) : (g_me == DES_PLANT && p_fail) ? 1 : 0;
     print_result(code);

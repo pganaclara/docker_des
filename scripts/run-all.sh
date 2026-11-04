@@ -7,6 +7,7 @@
 #   scripts/run-all.sh emu             the ESP32-S3's costs in the steps (ct2, ct3, ct4, FMS on 1..7)
 #   scripts/run-all.sh loss            frame loss (5 and 10 %)
 #   scripts/run-all.sh plan            long runs of the planner (coverage of the decisions)
+#   scripts/run-all.sh audit           runs whose every supervisor node is then audited (DES_AUDIT=1)
 #   scripts/run-all.sh ct2-mono-1 ...  these scenarios
 #   REPEAT=3 scripts/run-all.sh fms    every scenario 3 times
 #
@@ -27,6 +28,8 @@ case $group in
               emu-fms-lmod-6 emu-fms-lmod-7 emu-fms-red-7 emu-ct4-lmod-2) ;;
   loss) list=(loss5-ct2-lmod-2 loss10-ct2-lmod-2 loss5-fms-lmod-7) ;;
   plan) list=(plan-ct2-lmod-2 plan-ct3-lmod-2 plan-fms-lmod-7 plan-fms-red-7) ;;
+  audit) export DES_AUDIT=1
+        list=(ct2-mono-1 ct2-lmod-2 ct3-lmod-2 fms-lmod-7 fms-red-7 loss5-ct2-lmod-2) ;;
   *)    list=("$@"); group=custom ;;
 esac
 

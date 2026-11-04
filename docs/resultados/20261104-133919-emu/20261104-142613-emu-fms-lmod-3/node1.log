@@ -1,0 +1,25 @@
+des_container: node 1, the plant and 3 supervisor node(s), LMOD, data supervisor_data_fms.h, P-256
+des_container: EMULATING the ESP32-S3 in the steps: a scalar multiplication takes at least 113.60 ms, a point addition 8.85 ms; frames paced 1000 us
+[net] UDP multicast 239.192.7.1:5079  ttl=1  frame=1400 B
+[split] SUPERVISOR node 1 of 4, epoch efcdf903, config f6c96b92, P-256: LMOD, 7 factor(s), 327 states, 31 events, 1280 candidates and 15 rows per step
+[split] holds S0 S1 S2
+[split] waiting for every node's key share...
+[split] every node's key share checked; joint key of 4 shares, transcript 94c851cbb35ad0ee
+[split] encrypting the initial state under the joint key (54 cells)...
+[split] encrypted in 49.8 ms; boot sums
+[split] 10 steps
+[split] 20 steps
+[split] 30 steps
+[split] 40 steps
+
+============================================
+  SPLIT — supervisor node 1 (its key share, no event)
+============================================
+  factors     : S0 (18 states) S1 (18 states) S2 (18 states); 54 cells, 170 candidates (17 frames), sums of 8 of the 15 rows per step
+  steps       : 44; never saw an event, a decision or another node's key share
+  per step    : sending the candidates 19.9 | summing the new cells 1562.7 | rows 1619.0 | parts of the decryption 1674.7  (ms)
+  audit       : every step signed; the opening, for the auditor only: seed b1792b534c5b371ced85e4caca4b41ee4c7c1a43d4f178e0134ee5a64ef64680
+  prepared    : 7785 items between steps (1.05 ms each: 0.18 s for the 170 candidates and 3 Enc(0) of a step), 0 during a step; labels permuted every step
+  frames      : 2002 sent, 453 received, 0 resent, 441 NACKs sent, 0 failed authentication
+============================================
+@@RESULT {"node":1,"role":"supervisor","nodes":4,"family":"LMOD","data":"supervisor_data_fms.h","curve":256,"config":"f6c96b92","factors":7,"states":327,"candidates":1280,"rows":15,"veto_rows":8,"steps":44,"planner":false,"held":["S0","S1","S2"],"cells":54,"my_candidates":170,"my_rows":8,"prep_items":173,"prep_idle":7785,"prep_ms":1.0471,"prep_step":0,"cand_ms":19.926,"sum_ms":1562.740,"row_ms":1619.002,"part_ms":1674.748,"ops":{"mul_idle":15718,"add_idle":15543,"ver_idle":6,"mul_step":1100,"add_step":10296,"ver_step":0},"emu_mul_ms":113.600,"emu_add_ms":8.850,"pace_us":1000,"loss_pct":0,"tx":2002,"rx":455,"resent":0,"nacks":441,"auth_bad":0,"halt":"","exit":0}

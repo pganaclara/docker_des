@@ -46,7 +46,29 @@ x-node: &node
   restart: "no"
 
 services:
-  node0: { <<: *node, hostname: node0, command: ["0"], secrets: [{ source: id_node0, target: id }, pubs] }
+  # The plant also writes its transcript, for the audit, when DES_RECORD is set
+  # (scripts/run.sh with DES_AUDIT=1).
+  node0:
+    <<: *node
+    hostname: node0
+    command: ["0"]
+    secrets: [{ source: id_node0, target: id }, pubs]
+    environment:
+      DES_PROBLEM: ${DES_PROBLEM:-cluster_tool_2}
+      DES_FAMILY: ${DES_FAMILY:-LMOD}
+      DES_SUP_NODES: ${DES_SUP_NODES:-2}
+      DES_NODE_MAP: ${DES_NODE_MAP:-}
+      DES_STEPS: ${DES_STEPS:-0}
+      DES_SEED: ${DES_SEED:-1}
+      DES_EMU_MUL_MS: ${DES_EMU_MUL_MS:-0}
+      DES_EMU_ADD_MS: ${DES_EMU_ADD_MS:-0}
+      DES_PACE_US: ${DES_PACE_US:-200}
+      DES_LOSS_PCT: ${DES_LOSS_PCT:-0}
+      DES_LINGER_MS: ${DES_LINGER_MS:-5000}
+      DES_RUN_TIMEOUT_S: ${DES_RUN_TIMEOUT_S:-7200}
+      DES_RECORD: ${DES_RECORD:-}
+    volumes:
+      - ${DES_REC_DIR:-/tmp}:/rec
   node1: { <<: *node, hostname: node1, command: ["1"], secrets: [{ source: id_node1, target: id }, pubs] }
   node2: { <<: *node, hostname: node2, command: ["2"], secrets: [{ source: id_node2, target: id }, pubs] }
   node3: { <<: *node, hostname: node3, command: ["3"], secrets: [{ source: id_node3, target: id }, pubs] }

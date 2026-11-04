@@ -12,8 +12,9 @@ node's counts with the unit costs measured on the boards (PHE-SCT, P-256):
 
 Checked: every node printed a result with the same configuration fingerprint,
 no node halted, the plant ran every step and every decision matched its oracle,
-and every supervisor node signed every step (the plant checked the records).
-Exit status 0 when all of it holds, 1 otherwise.
+every supervisor node signed every step (the plant checked the records), and,
+after a run with DES_AUDIT=1, des_audit found no deviation of any node
+(audit_nodeK.txt). Exit status 0 when all of it holds, 1 otherwise.
 """
 import json
 import os
@@ -86,6 +87,21 @@ def summarize(run):
                 z = r['prep_items'] - r['my_candidates']
                 est[f'node{k}_s'] = (r['my_candidates'] * (2 * MUL_MS + 2 * ADD_MS) + z * 2 * MUL_MS) / 1000
         est['between_events_s'] = max(est.values()) if est else 0
+    # The audit (DES_AUDIT=1): des_audit's verdict on every supervisor node.
+    audit = {}
+    for k in sups:
+        p = os.path.join(run, f'audit_node{k}.txt')
+        if not os.path.exists(p):
+            continue
+        m = re.search(r'\[audit-result\] node \d+: steps (\d+) .*?checked entirely (\d+), records signed and matching (\d+), '
+                      r'deviations (\d+), gaps (\d+)', open(p, encoding='utf-8', errors='replace').read())
+        if not m:
+            audit[k] = None
+            problems.append(f'the audit of node {k} gave no verdict')
+            continue
+        audit[k] = dict(zip(('steps', 'entire', 'records', 'deviations', 'gaps'), map(int, m.groups())))
+        if audit[k]['deviations']:
+            problems.append(f'the audit found {audit[k]["deviations"]} deviation(s) of node {k}')
     native = {}
     if plant:
         native['plant_s'] = plant['pool'] * plant['enc0_idle_ms'] / 1000
@@ -94,7 +110,7 @@ def summarize(run):
                 native[f'node{k}_s'] = r['prep_items'] * r['prep_ms'] / 1000
         native['between_events_s'] = max(native.values()) if native else 0
     summary = {'run': os.path.basename(os.path.normpath(run)), 'scenario': sc, 'ok': not problems,
-               'problems': problems, 'plant': plant, 'supervisors': sups,
+               'problems': problems, 'plant': plant, 'supervisors': sups, 'audit': audit,
                'between_events_native': native, 'between_events_esp32_estimate': est}
     with open(os.path.join(run, 'summary.json'), 'w') as f:
         json.dump(summary, f, indent=1)
@@ -125,6 +141,12 @@ def summarize(run):
             L.append(f'| {k} | {" ".join(r["held"])} | {r["cells"]} | {r["my_candidates"]} | {r["my_rows"]} | '
                      f'{r["prep_items"]} | {r["sum_ms"]:.1f} / {r["row_ms"]:.1f} / {r["part_ms"]:.1f} | '
                      f'{r["tx"]} | {r["resent"]} | {nodes[k]["exit"]} |')
+        L.append('')
+    if audit:
+        L.append('- audit (des_audit, from each node\'s seed and the plant\'s transcript): ' + '; '.join(
+            f'node {k}: {a["entire"]} of {a["steps"]} steps entirely, {a["records"]} records, '
+            f'{a["deviations"]} deviations, {a["gaps"]} gaps' if a else f'node {k}: no verdict'
+            for k, a in sorted(audit.items())))
         L.append('')
     L.append('**OK**' if not problems else '**PROBLEMS**: ' + '; '.join(problems))
     text = '\n'.join(L) + '\n'

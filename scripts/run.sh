@@ -6,6 +6,9 @@
 #   QUIET=1 scripts/run.sh scenarios/ct2-mono-1.env   no live log, summary only
 #   DES_BUILD=1 scripts/run.sh ...                    build the image first
 #   DES_RESULTS_DIR=dir scripts/run.sh ...            write under dir/ instead of results/
+#   DES_AUDIT=1 scripts/run.sh ...                    the plant keeps its transcript (run.bin) and,
+#                                                     after the run, des_audit checks every
+#                                                     supervisor node from its seed (audit_nodeK.txt)
 #   VAR=value scripts/run.sh ...                      override a variable of the scenario
 #
 # Starts node0 (the plant) .. nodeM (M = DES_SUP_NODES of the scenario), waits
@@ -43,6 +46,10 @@ mkdir -p "$out"
 services=()
 for ((k = 0; k <= M; ++k)); do services+=("node$k"); done
 dc=(docker compose)
+if [[ ${DES_AUDIT:-0} == 1 ]]; then
+    chmod 777 "$out"                        # the container's unprivileged user writes the transcript
+    export DES_REC_DIR=$(cd "$out" && pwd) DES_RECORD=/rec/run.bin
+fi
 
 if [[ ${DES_BUILD:-0} == 1 ]] || ! docker image inspect docker-des:phe >/dev/null 2>&1; then
     echo "== build"
@@ -66,5 +73,20 @@ for s in "${services[@]}"; do
 done
 docker run --rm --entrypoint cat docker-des:phe /opt/des/bin/BUILD_INFO > "$out/BUILD_INFO" 2>/dev/null || true
 "${dc[@]}" down --remove-orphans >/dev/null 2>&1 || true
+
+# The audit: every supervisor node redone from its seed (printed in its summary,
+# for the auditor) and the plant's transcript.
+if [[ ${DES_AUDIT:-0} == 1 && -s $out/run.bin ]]; then
+    envs=()
+    for v in DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED; do envs+=(-e "$v=${!v:-}"); done
+    for ((k = 1; k <= M; ++k)); do
+        seed=$(sed -n 's/.*seed \([0-9a-f]\{64\}\).*/\1/p' "$out/node$k.log" | head -1)
+        [[ -n $seed ]] || { echo "node $k printed no seed" > "$out/audit_node$k.txt"; continue; }
+        docker run --rm --entrypoint "/opt/des/bin/des_audit_${DES_PROBLEM}" "${envs[@]}" \
+            -e DES_PUBS_FILE=/pubs -v "$PWD/secrets/pubs:/pubs:ro" -v "$DES_REC_DIR:/rec:ro" \
+            docker-des:phe /rec/run.bin "$k" "$seed" > "$out/audit_node$k.txt" 2>&1 || true
+        grep -h "audit-result\|DEVIATION" "$out/audit_node$k.txt" | head -5
+    done
+fi
 
 python3 scripts/summarize.py "$out"
