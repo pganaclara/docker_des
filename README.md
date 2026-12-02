@@ -61,7 +61,10 @@ Tudo emulado em containers (5 execuções cada, média ± IC 95 %), exceto as du
 linhas "medido nas duas placas", que são do artigo da T-ASE. A emulação do
 protocolo das duas placas fica 5,3 % (ct2) e 4,5 % (ct3) abaixo do medido nas
 placas; a diferença é da ordem do Wi-Fi que os containers não têm. O SFM nunca
-rodou nas placas.
+rodou nas placas. O tempo **por evento** nas placas (1,36 e 2,25 s) inclui
+ainda a conferência da assinatura do registro pela placa da planta entre um
+evento e outro (uma verificação de Schnorr, ~0,24 s), que a emulação não cobra:
+os tempos daqui são **por passo**, do evento à última decisão.
 
 | problema | supervisores | nós | linhas | passo (ms) | estado inicial do maior nó, nas placas (s) |
 |---|---|---|---|---|---|
