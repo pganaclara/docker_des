@@ -13,17 +13,25 @@ Arquivos desta pasta:
 
 Para compilar é preciso também o `attacker.pdf` de vocês (o da figura 1).
 
-## 1. O que a T-ASE exige e o artigo não cumpria
+## 1. Requisitos da T-ASE: o original já cumpria
 
-Conferido nas páginas da IEEE-RAS para autores da T-ASE (ver fontes no fim):
+O `TASE-main.tex` enviado **já estava de acordo** com os requisitos formais da
+T-ASE (conferidos nas páginas da IEEE-RAS, fontes no fim):
 
-| exigência | antes | agora |
-|---|---|---|
-| resumo ≤ 200 palavras | 199 | 194 (com a nova frase do modelo de custo) |
-| *Note to Practitioners* de 100 a 300 palavras, sem jargão, potencial **e limitações** "para um colega da indústria" | 284, dentro do texto principal | 296, em `ntp.tex`; ganhou o que um engenheiro precisa para decidir (tempo de partida, como prever os tempos antes de montar); tirei a frase de trabalhos futuros, que não é para o praticante |
-| revisão **duplo-anônima** | autores e biografias comentados (ok), mas o fonte ainda tinha o link `github.com/lacsed/PHE-SCT` num comentário | link removido do fonte; a nota de rodapé continua "code will be made available upon acceptance"; [33] já é citado em terceira pessoa |
-| foco em automação (aplicação, implementação, engenharia) | contribuição essencialmente teórica + experimento | nova contribuição 4 e nova Seção V-D (abaixo) |
-| limite de páginas (12 páginas sem cobrança extra, segundo a página principal; outra página da RAS fala em 10 — **confiram no portal**) | 12 | 12 páginas + ~8 linhas de referências na versão limpa (ver item 4) |
+| requisito | no original |
+|---|---|
+| resumo ≤ 200 palavras | 199 ✓ |
+| *Note to Practitioners* de 100 a 300 palavras, logo após o resumo | 284 ✓ |
+| revisão duplo-anônima | autores e biografias comentados ✓; [33] citado em terceira pessoa ✓ |
+| limite de páginas (12, segundo a página principal da RAS) | 12 ✓ |
+
+O único detalhe foi um link `github.com/lacsed/PHE-SCT` num **comentário** do
+fonte (não aparece no PDF); tirei por precaução, caso o `.tex` seja enviado.
+Separar a NtP em `ntp.tex` foi a pedido, não exigência.
+
+**Portanto tudo o que está em `\AG` abaixo é sugestão de conteúdo, não
+correção de requisito.** E atenção: com essas sugestões o artigo passa de 12
+páginas (ver item 4); sem elas, o original cabe.
 
 ## 2. Mudanças de conteúdo (todas com `\AG`)
 
@@ -49,9 +57,10 @@ Conferido nas páginas da IEEE-RAS para autores da T-ASE (ver fontes no fim):
 - **inconsistência**: o item *Avoid multiplications* citava `c''` (de β₁ depois de α₁), mas esse trecho do Exemplo 6 está comentado no fonte — `c''` aparecia no PDF sem ter sido definido. Removido;
 - espaços espúrios antes de unidades ("1.12 \,s", "133.5 \,ms", "0.25 \,s", "5.2 \,ms").
 
-## 4. Cortes para caber (riscados ou comentados com nota)
+## 4. Cortes para caber (riscados ou comentados com nota) — só necessários por causa das adições
 
-Para compensar o que entrou: Remark 1 (artefato da curva de 9 pontos, cujo ponto — as máscaras novas — já está na Seção IV-E), a parte do Apêndice que repetia a Seção II-B e o Exemplo 4 (ficou a Tabela III e uma frase), uma frase de abertura da Seção IV e da Seção V, a frase "Encryption is complementary to obfuscation" e a legenda das Figuras 1 e da Tabela II encurtadas. Mesmo assim a versão limpa tem 12 páginas e ~8 linhas (as referências [42]–[46] caem na 13ª). Se o limite for 12, sugestões para cortar mais: o parágrafo da alternativa por *secret sharing* na introdução, ou a Fig. 5 (largura dupla).
+As adições (sobretudo a Seção V-D e a validação na Seção VI) custam cerca de
+meia página. Para compensar: Remark 1 (artefato da curva de 9 pontos, cujo ponto — as máscaras novas — já está na Seção IV-E), a parte do Apêndice que repetia a Seção II-B e o Exemplo 4 (ficou a Tabela III e uma frase), uma frase de abertura da Seção IV e da Seção V, a frase "Encryption is complementary to obfuscation" e a legenda das Figuras 1 e da Tabela II encurtadas. Mesmo assim a versão limpa tem 12 páginas e ~8 linhas (as referências [42]–[46] caem na 13ª). Opções: (a) aceitar só parte das sugestões — por exemplo, o modelo de custo sem a validação do ct4, ou só as correções de texto do item 3, que não aumentam o tamanho; (b) cortar mais (o parágrafo da alternativa por *secret sharing* na introdução, ou a Fig. 5); (c) manter o original, que já cumpre os requisitos.
 
 ## 5. O que mais precisa ser feito (fora do `.tex`)
 
