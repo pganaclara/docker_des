@@ -193,5 +193,5 @@ docker_des/
 
 Este é o único ramo. O histórico tem as versões anteriores: o protocolo 7
 (commits `e5768e8` e `1d9f6f5`, candidatos para toda transição e chave N-de-N) e o
-motor `des_distributed` do `esp32_crypto` usado na dissertação (tag
-`dissertacao-des-distributed`, commit `c35c80c`).
+motor `des_distributed` do `esp32_crypto` usado na dissertação (commit `c35c80c`,
+que era a ponta do antigo ramo `claude/stoic-wright-2cvuft`).
