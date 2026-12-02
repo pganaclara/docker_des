@@ -18,7 +18,7 @@
 name: docker-des
 
 x-node: &node
-  image: docker-des:phe
+  image: ${DES_IMAGE:-docker-des:phe}
   build:
     context: .
     # "host" lets apt reach a proxy on 127.0.0.1 during the build; the default
@@ -33,8 +33,18 @@ x-node: &node
     DES_NODE_MAP: ${DES_NODE_MAP:-}
     DES_STEPS: ${DES_STEPS:-0}
     DES_SEED: ${DES_SEED:-1}
+    DES_POOL_STEPS: ${DES_POOL_STEPS:-0}
+    DES_RERAND: ${DES_RERAND:-0}
+    DES_CONSTWORK: ${DES_CONSTWORK:-0}
+    DES_CHANGED_ROWS: ${DES_CHANGED_ROWS:-0}
+    DES_LOCAL_EVENTS: ${DES_LOCAL_EVENTS:-1}
+    DES_DUMP: ${DES_DUMP:-0}
     DES_EMU_MUL_MS: ${DES_EMU_MUL_MS:-0}
     DES_EMU_ADD_MS: ${DES_EMU_ADD_MS:-0}
+    DES_EMU_ROW_MS: ${DES_EMU_ROW_MS:-0}
+    DES_EMU_ADDJ_MS: ${DES_EMU_ADDJ_MS:-0}
+    DES_EMU_ZT_MS: ${DES_EMU_ZT_MS:-0}
+    DES_EMU_RR_MS: ${DES_EMU_RR_MS:-0}
     DES_PACE_US: ${DES_PACE_US:-200}
     DES_LOSS_PCT: ${DES_LOSS_PCT:-0}
     DES_LINGER_MS: ${DES_LINGER_MS:-5000}
@@ -60,8 +70,18 @@ services:
       DES_NODE_MAP: ${DES_NODE_MAP:-}
       DES_STEPS: ${DES_STEPS:-0}
       DES_SEED: ${DES_SEED:-1}
+      DES_POOL_STEPS: ${DES_POOL_STEPS:-0}
+      DES_RERAND: ${DES_RERAND:-0}
+      DES_CONSTWORK: ${DES_CONSTWORK:-0}
+      DES_CHANGED_ROWS: ${DES_CHANGED_ROWS:-0}
+      DES_LOCAL_EVENTS: ${DES_LOCAL_EVENTS:-1}
+      DES_DUMP: ${DES_DUMP:-0}
       DES_EMU_MUL_MS: ${DES_EMU_MUL_MS:-0}
       DES_EMU_ADD_MS: ${DES_EMU_ADD_MS:-0}
+      DES_EMU_ROW_MS: ${DES_EMU_ROW_MS:-0}
+      DES_EMU_ADDJ_MS: ${DES_EMU_ADDJ_MS:-0}
+      DES_EMU_ZT_MS: ${DES_EMU_ZT_MS:-0}
+      DES_EMU_RR_MS: ${DES_EMU_RR_MS:-0}
       DES_PACE_US: ${DES_PACE_US:-200}
       DES_LOSS_PCT: ${DES_LOSS_PCT:-0}
       DES_LINGER_MS: ${DES_LINGER_MS:-5000}

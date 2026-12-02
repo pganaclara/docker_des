@@ -2,12 +2,15 @@
 # =============================================================================
 # run-all.sh — run groups of scenarios and tabulate them
 # =============================================================================
-#   scripts/run-all.sh                 the main suite: every problem and family, this machine's speed
-#   scripts/run-all.sh fms             FMS on 1..7 supervisor nodes, this machine's speed
-#   scripts/run-all.sh emu             the ESP32-S3's costs in the steps (ct2, ct3, ct4, FMS on 1..7)
+#   scripts/run-all.sh                 base: ct2, ct3, FMS; monolithic, local modular, localized; this machine
+#   scripts/run-all.sh emu             the same with the ESP32-S3's costs in the steps
+#   scripts/run-all.sh options         changed rows only; every node told every event (ESP32-S3 costs)
+#   scripts/run-all.sh scale           the localized controllers on 1 .. 8 nodes (ESP32-S3 costs)
 #   scripts/run-all.sh loss            frame loss (5 and 10 %)
-#   scripts/run-all.sh plan            long runs of the planner (coverage of the decisions)
+#   scripts/run-all.sh plan            1000 steps of the planner, the stock topped up between events
+#   scripts/run-all.sh reads           fingerprints of the cells after every step (scripts/linkability.py)
 #   scripts/run-all.sh audit           runs whose every supervisor node is then audited (DES_AUDIT=1)
+#   scripts/run-all.sh cheat           nodes built to deviate at step 3: the audit must find it
 #   scripts/run-all.sh ct2-mono-1 ...  these scenarios
 #   REPEAT=3 scripts/run-all.sh fms    every scenario 3 times
 #
@@ -19,17 +22,24 @@ cd "$(dirname "$0")/.."
 
 group=${1:-base}
 case $group in
-  base) list=(sf-mono-1 esf-lmod-2 ct2-mono-1 ct2-lmod-1 ct2-lmod-2 ct2-red-2
-              ct3-mono-1 ct3-lmod-1 ct3-lmod-2 ct3-red-2 fms-lmod-1 fms-lmod-7 fms-red-1 fms-red-7
-              ct4-red-2 ct4-lmod-2 ct4-lmod-1 ct4-mono-1) ;;
-  fms)  list=(fms-lmod-1 fms-lmod-2 fms-lmod-3 fms-lmod-4 fms-lmod-5 fms-lmod-6 fms-lmod-7) ;;
-  emu)  list=(emu-ct2-mono-1 emu-ct2-lmod-2 emu-ct3-mono-1 emu-ct3-lmod-2
-              emu-fms-lmod-1 emu-fms-lmod-2 emu-fms-lmod-3 emu-fms-lmod-4 emu-fms-lmod-5
-              emu-fms-lmod-6 emu-fms-lmod-7 emu-fms-red-7 emu-ct4-lmod-2) ;;
-  loss) list=(loss5-ct2-lmod-2 loss10-ct2-lmod-2 loss5-fms-lmod-7) ;;
-  plan) list=(plan-ct2-lmod-2 plan-ct3-lmod-2 plan-fms-lmod-7 plan-fms-red-7) ;;
+  base) list=(ct2-mono-1 ct2-lmod-2 ct2-loc-2 ct3-mono-1 ct3-lmod-2 ct3-loc-3 fms-lmod-7 fms-loc-8
+              ct2-loc-2-priv ct3-loc-3-priv fms-loc-8-priv) ;;
+  emu)  list=(emu-ct2-mono-1 emu-ct2-lmod-2 emu-ct2-loc-2 emu-ct2-loc-2-priv
+              emu-ct3-mono-1 emu-ct3-lmod-2 emu-ct3-loc-3 emu-ct3-loc-3-priv
+              emu-fms-lmod-7 emu-fms-loc-8 emu-fms-loc-8-priv) ;;
+  options) list=(emu-ct2-loc-2-chg emu-ct2-loc-2-all emu-ct3-loc-3-chg emu-ct3-loc-3-all
+              emu-fms-loc-8-chg emu-fms-loc-8-all) ;;
+  scale) list=(emu-ct2-loc-1 emu-ct2-loc-2 emu-ct3-loc-1 emu-ct3-loc-3
+              emu-fms-loc-1 emu-fms-loc-2 emu-fms-loc-4 emu-fms-loc-8) ;;
+  loss) list=(loss5-ct2-loc-2 loss10-ct2-loc-2 loss10-ct3-loc-3 loss10-fms-loc-8) ;;
+  plan) list=(plan-ct2-loc-2 plan-ct3-loc-3 plan-fms-loc-8 plan-ct3-mono-1) ;;
+  reads) list=(reads-ct3-mono-1 reads-ct3-loc-3 reads-ct3-loc-3-priv reads-fms-loc-8 reads-fms-loc-8-priv) ;;
   audit) export DES_AUDIT=1
-        list=(ct2-mono-1 ct2-lmod-2 ct3-lmod-2 fms-lmod-7 fms-red-7 loss5-ct2-lmod-2) ;;
+        list=(ct2-mono-1 ct2-loc-2 ct3-loc-3-priv fms-loc-8-priv loss10-ct2-loc-2 plan-ct2-loc-2) ;;
+  cheat) # the supervisor nodes deviate at step 3; the plant's oracle and the audit must say so
+        export DES_AUDIT=1 DES_IMAGE=docker-des:cheat EXPECT_DEVIATION=1
+        docker image inspect docker-des:cheat >/dev/null 2>&1 || docker build --build-arg DES_CHEAT=3 -t docker-des:cheat .
+        list=(ct2-loc-2 fms-loc-8) ;;
   *)    list=("$@"); group=custom ;;
 esac
 

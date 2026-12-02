@@ -23,28 +23,35 @@ RUN apt-get update \
 WORKDIR /src
 COPY engine/ engine/
 COPY src/ src/
-# The headers and the transport are the files of PHE-SCT and esp32_crypto (engine/UPSTREAM.md).
+# The data headers and the transport are the files of PHE-SCT and esp32_crypto (engine/UPSTREAM.md).
 RUN cd engine && sha256sum -c --quiet SHA256SUMS
 
 # NIST P-192, P-224 or P-256 (every node of a cell must use the same).
 ARG DES_CURVE=256
+# A test of the audit only: the supervisor nodes deviate at this step
+# (docker build --build-arg DES_CHEAT=3 -t docker-des:cheat .). Empty: honest.
+ARG DES_CHEAT=""
 
-# Per header: the node (des_node_*) and the auditor (des_audit_*).
+# Per header: the node (des_node_*) and the auditor (des_audit_*); with the
+# localized controllers (engine/supervisor_loc_*.h, tools/localize.py) when the
+# problem has them.
 RUN set -eu; mkdir -p /out; pids=""; \
     for h in engine/supervisor_data_*.h; do \
       p=$(basename "$h" .h); p=${p#supervisor_data_}; \
+      loc=""; [ -f "engine/supervisor_loc_${p}.h" ] && loc="-DDES_LOC_HEADER=\"supervisor_loc_${p}.h\""; \
+      cheat=""; [ -n "$DES_CHEAT" ] && cheat="-DDES_TEST_CHEAT_STEP=$DES_CHEAT"; \
       g++ -std=c++17 -O2 -Wall -Wextra -Iengine \
-          -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" -DDES_CURVE="$DES_CURVE" \
+          -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" $loc $cheat -DDES_CURVE="$DES_CURVE" \
           -o "/out/des_node_${p}" src/des_container_main.cpp \
           -Wl,--wrap=mbedtls_ecp_mul -Wl,--wrap=mbedtls_ecp_muladd -l:libmbedcrypto.a & \
       pids="$pids $!"; \
       g++ -std=c++17 -O2 -Wall -Wextra -Iengine \
-          -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" -DDES_CURVE="$DES_CURVE" \
+          -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" $loc -DDES_CURVE="$DES_CURVE" \
           -o "/out/des_audit_${p}" src/des_audit.cpp -l:libmbedcrypto.a & \
       pids="$pids $!"; \
     done; \
     for x in $pids; do wait "$x"; done; \
-    { echo "DES_CURVE=$DES_CURVE"; \
+    { echo "DES_CURVE=$DES_CURVE"; echo "DES_CHEAT=$DES_CHEAT"; \
       echo "problems=$(cd /out && ls des_node_* | sed 's/des_node_//' | tr '\n' ' ')"; \
       echo "engine=$(sha256sum engine/des_split.h | cut -c1-16) audit=$(sha256sum src/des_audit.cpp | cut -c1-16)"; \
       echo "mbedtls=$(dpkg-query -W -f='${Version}' libmbedtls-dev)"; \

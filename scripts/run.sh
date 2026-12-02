@@ -27,8 +27,9 @@ scenario=${1:?usage: scripts/run.sh scenarios/<name>.env}
 [[ -f $scenario ]] || { echo "no such scenario: $scenario" >&2; exit 2; }
 
 # The scenario, then whatever the caller set on the command line wins.
-vars=(DES_PROBLEM DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_EMU_MUL_MS
-      DES_EMU_ADD_MS DES_PACE_US DES_LOSS_PCT DES_LINGER_MS DES_RUN_TIMEOUT_S DES_CPUS)
+vars=(DES_PROBLEM DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_POOL_STEPS DES_RERAND
+      DES_CONSTWORK DES_CHANGED_ROWS DES_LOCAL_EVENTS DES_DUMP DES_IMAGE DES_EMU_MUL_MS DES_EMU_ADD_MS DES_EMU_ROW_MS DES_EMU_ADDJ_MS DES_EMU_ZT_MS DES_EMU_RR_MS DES_PACE_US
+      DES_LOSS_PCT DES_LINGER_MS DES_RUN_TIMEOUT_S DES_CPUS)
 declare -A over=()
 for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && over[$v]=${!v}; done
 set -a; source "$scenario"; set +a
@@ -41,7 +42,7 @@ M=${DES_SUP_NODES:?the scenario does not set DES_SUP_NODES}
 name=$(basename "$scenario" .env)
 out="${DES_RESULTS_DIR:-results}/$(date +%Y%m%d-%H%M%S)-$name"
 mkdir -p "$out"
-{ for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && echo "$v=${!v}"; done; } > "$out/scenario.env"
+{ for v in "${vars[@]}" EXPECT_DEVIATION; do [[ -n ${!v+x} ]] && echo "$v=${!v}"; done; } > "$out/scenario.env"
 
 services=()
 for ((k = 0; k <= M; ++k)); do services+=("node$k"); done
@@ -51,7 +52,7 @@ if [[ ${DES_AUDIT:-0} == 1 ]]; then
     export DES_REC_DIR=$(cd "$out" && pwd) DES_RECORD=/rec/run.bin
 fi
 
-if [[ ${DES_BUILD:-0} == 1 ]] || ! docker image inspect docker-des:phe >/dev/null 2>&1; then
+if [[ ${DES_BUILD:-0} == 1 ]] || ! docker image inspect "${DES_IMAGE:-docker-des:phe}" >/dev/null 2>&1; then
     echo "== build"
     "${dc[@]}" build node0
 fi
@@ -78,7 +79,8 @@ docker run --rm --entrypoint cat docker-des:phe /opt/des/bin/BUILD_INFO > "$out/
 # for the auditor) and the plant's transcript.
 if [[ ${DES_AUDIT:-0} == 1 && -s $out/run.bin ]]; then
     envs=()
-    for v in DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED; do envs+=(-e "$v=${!v:-}"); done
+    for v in DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_POOL_STEPS DES_RERAND DES_CONSTWORK \
+             DES_CHANGED_ROWS DES_LOCAL_EVENTS; do envs+=(-e "$v=${!v:-}"); done
     for ((k = 1; k <= M; ++k)); do
         seed=$(sed -n 's/.*seed \([0-9a-f]\{64\}\).*/\1/p' "$out/node$k.log" | head -1)
         [[ -n $seed ]] || { echo "node $k printed no seed" > "$out/audit_node$k.txt"; continue; }

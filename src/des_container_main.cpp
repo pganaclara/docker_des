@@ -4,7 +4,7 @@
 //
 // This file plays the part des_split.ino plays on an ESP32: it picks the
 // deployment, brings the link up and calls split_setup() / split_loop().
-// Everything else — the split key, the candidates, the sums, the audit record —
+// Everything else — the split key, the moves, the rows, the audit record —
 // is engine/des_split.h. Four things are specific to a container:
 //
 //   1. The deployment comes from the environment, the same image serving
@@ -26,14 +26,23 @@
 // Environment:
 //   DES_NODE           0: the plant; 1 .. DES_SUP_NODES: a supervisor node (or argv[1])
 //   DES_SUP_NODES      M, the number of supervisor nodes
-//   DES_FAMILY         MONO, LMOD or LMOD_RED (the supervisors of the header)
+//   DES_FAMILY         MONO, LMOD, LMOD_RED or LOC (the localized controllers, supervisor_loc_*.h)
+//   DES_POOL_STEPS     steps whose encryptions of zero a node draws at boot (0: the whole run);
+//                      the stock is then topped up between events
+//   DES_RERAND         1: every cell re-randomized at every step
+//   DES_CONSTWORK      1: the same point additions at every step, whatever the event
+//   DES_CHANGED_ROWS   1: only the rows of the controllers the event moved (fewer rows; shows more)
+//   DES_LOCAL_EVENTS   1 (default): a node is told only the events of its own alphabet
+//   DES_DUMP           1: a node prints a fingerprint of its cells after every step (a test)
 //   DES_NODE_MAP       the node of each factor, e.g. "1,1,2,2,3,3,4" (default: contiguous blocks)
 //   DES_STEPS          0: the trace of the header; N: the planner draws N steps
 //   DES_SEED           the planner's seed
 //   DES_ID_FILE        this node's identity private key (default /run/secrets/id)
 //   DES_PUBS_FILE      every node's identity public key, one line per node (default /run/secrets/pubs)
 //   DES_EMU_MUL_MS     cost of a scalar multiplication on the ESP32-S3, emulated in the steps (0: off)
-//   DES_EMU_ADD_MS     cost of a point addition, with its reads and writes, likewise (0: off)
+//   DES_EMU_ADD_MS     cost of every point addition, likewise (0: off; the coarser model)
+//   DES_EMU_ROW_MS, DES_EMU_ADDJ_MS, DES_EMU_ZT_MS, DES_EMU_RR_MS
+//                      the rest of a row, a point in a sum, a zero test, a re-randomized cell (section 3)
 //   DES_PACE_US        pause after every frame sent (default 200; the ESP32 pauses 1000)
 //   DES_LOSS_PCT       percentage of the received frames dropped on purpose (a test of the resends)
 //   DES_RECORD         a file: every frame sent and received is written to it, for the audit
@@ -137,20 +146,40 @@ static double env_ms(const char* name) {
 static uint64_t g_n_mul[2], g_n_add[2], g_n_ver[2];
 
 // ── 3. emulate the ESP32-S3 in the steps (OFF by default) ───────────────────
-// A step on the boards costs what its scalar multiplications and point
-// additions cost there: 113.6 ms and 8.85 ms on P-256 (an encryption of zero,
-// 227.2 ms, is two multiplications; re-randomizing a cell, 17.7 ms, is two
-// additions with their reads and writes; measured in PHE-SCT). With
-// DES_EMU_MUL_MS and DES_EMU_ADD_MS set, each of them takes at least that, by
-// sleeping out the difference, but only while the node computes a step: the
-// preparation between events runs at this machine's speed and is converted
-// from its counts afterwards (scripts/summarize.py). Sleeping, not spinning: a
-// board has a core of its own, and nodes spinning on a laptop with fewer free
-// cores would measure contention instead of the board.
+// A step on the boards costs what its operations cost there. With
+// DES_EMU_MUL_MS set, every scalar multiplication made during a step takes at
+// least that (113.6 ms on P-256, PHE-SCT); the engine reports the rest of each
+// operation (g_emu), which takes at least, on top of its multiplication:
+//   a row of n cells summed     DES_EMU_ROW_MS + 2 (n - 1) DES_EMU_ADDJ_MS
+//   a zero test                 DES_EMU_ZT_MS
+//   a cell merged from n        DES_EMU_RR_MS + 2 (n - 2) DES_EMU_ADDJ_MS
+//   a cell re-randomized        DES_EMU_RR_MS
+// The boards keep a sum in Jacobian coordinates, one normalization at the
+// end: DES_EMU_ADDJ_MS = 0.38 ms per point added and DES_EMU_ROW_MS = 15.9 ms
+// fit the rows of PHE-SCT (133.5 ms with 5.3 cells on average for the
+// 2-cluster tool, 162.5 ms with 43.5 for the 3-cluster tool); a zero test took
+// 124.3 ms (DES_EMU_ZT_MS = 10.7) and re-randomizing a cell 17.7 ms
+// (DES_EMU_RR_MS). DES_EMU_ADD_MS charges every point addition instead (the
+// older, coarser model; 0 by default). Only the steps are emulated: the boot and
+// the stock run at this machine's speed and are converted from their counts
+// (scripts/summarize.py). Sleeping, not spinning: a board has a core of its
+// own, and nodes spinning on a laptop with fewer free cores would measure
+// contention instead of the board.
 static uint32_t g_emu_mul_us = 0, g_emu_add_us = 0;
+static double   g_emu_row_ms = 0, g_emu_addj_ms = 0, g_emu_zt_ms = 0, g_emu_rr_ms = 0;
 static void emulate(uint64_t t0, uint32_t target_us) {
     uint64_t spent = des_micros() - t0;
     if (spent < target_us) des_sleep_us((uint32_t)(target_us - spent));
+}
+static void emu_op(int what, int n, uint64_t t0) {
+    double ms = 0;
+    switch (what) {
+    case EMU_ROW:   ms = g_emu_row_ms + 2.0 * (n > 1 ? n - 1 : 0) * g_emu_addj_ms; break;
+    case EMU_ZT:    ms = g_emu_zt_ms; break;
+    case EMU_MERGE: ms = g_emu_rr_ms + 2.0 * (n > 2 ? n - 2 : 0) * g_emu_addj_ms; break;
+    case EMU_RR:    ms = g_emu_rr_ms; break;
+    }
+    if (ms > 0) emulate(t0, (uint32_t)(ms * 1000.0 + 0.5));
 }
 
 extern "C" int __real_mbedtls_ecp_mul(mbedtls_ecp_group* grp, mbedtls_ecp_point* R,
@@ -232,34 +261,34 @@ static void on_watchdog(int) {
 // engine's counters.
 static void print_result(int code) {
     int states = 0; for (const Factor& f : g_F) states += f.n;
-    int veto = 0; for (const Row& r : g_rows) veto += r.veto;
     printf("@@RESULT {\"node\":%d,\"role\":\"%s\",\"nodes\":%d,\"family\":\"%s\",\"data\":\"%s\","
-           "\"curve\":%d,\"config\":\"%08x\",\"factors\":%d,\"states\":%d,\"candidates\":%d,\"rows\":%d,"
-           "\"veto_rows\":%d,\"steps\":%u,\"planner\":%s,",
+           "\"curve\":%d,\"config\":\"%08x\",\"factors\":%d,\"states\":%d,\"rows\":%d,"
+           "\"steps\":%u,\"planner\":%s,\"rerand\":%d,\"constwork\":%d,\"changed_rows\":%d,\"local_events\":%d,",
            g_me, g_me == DES_PLANT ? "plant" : "supervisor", NN, family_name(g_dep.family), DES_DATA_HEADER,
-           DES_CURVE, (unsigned)g_cfg, (int)g_F.size(), states, (int)g_cand.size(), (int)g_rows.size(), veto,
-           (unsigned)(g_me == DES_PLANT ? p_steps : s_steps), g_dep.steps ? "true" : "false");
+           DES_CURVE, (unsigned)g_cfg, (int)g_F.size(), states, (int)g_rows.size(),
+           (unsigned)(g_me == DES_PLANT ? p_steps : s_steps), g_dep.steps ? "true" : "false",
+           g_dep.rerand, g_dep.constwork, g_dep.changed_rows, g_dep.local_events);
     if (g_me == DES_PLANT) {
-        printf("\"decisions\":\"%s\",\"checked\":%d,\"failed\":%d,"
+        printf("\"decisions\":\"%s\",\"checked\":%d,\"failed\":%d,\"decisions_checked\":%d,"
                "\"step_ms\":{\"mean\":%.3f,\"sd\":%.3f,\"min\":%.3f,\"max\":%.3f},"
-               "\"cand_ms\":%.3f,\"rr_ms\":%.3f,\"sums_ms\":%.3f,\"parts_ms\":%.3f,\"zt_ms\":%.3f,"
-               "\"pool\":%d,\"enc0_idle\":%u,\"enc0_idle_ms\":%.4f,\"enc0_step\":%u,\"clear_us\":%.3f,"
+               "\"first_ms\":%.3f,\"zt_ms\":%.3f,\"event_ms\":%.3f,\"rows_tested\":%u,\"clear_us\":%.3f,"
                "\"records\":%u,",
-               p_fail ? "FAIL" : "PASS", p_pass + p_fail, p_fail,
+               p_fail ? "FAIL" : "PASS", p_pass + p_fail, p_fail, p_checked,
                st_total.mean(), st_total.sd(), st_total.n ? st_total.lo : 0.0, st_total.hi,
-               st_cand.mean(), st_rr.mean(), st_sums.mean(), st_parts.mean(), st_zt.mean(),
-               p_pool_size, (unsigned)p_drawn_idle, p_drawn_idle ? sum_idle / 1000.0 / p_drawn_idle : 0.0,
-               (unsigned)p_drawn_step, p_clear_us, (unsigned)p_records);
+               st_first.mean(), st_zt.mean(), p_steps ? (double)p_t_run / p_steps : 0.0,
+               (unsigned)p_rows_tested, p_clear_us, (unsigned)p_records);
     } else if (g_keys_done || s_c.size()) {
         int st = 0; for (int f : my_factors()) st += g_F[f].n;
         printf("\"held\":[");
         for (size_t i = 0; i < my_factors().size(); ++i) printf("%s\"%s\"", i ? "," : "", g_F[my_factors()[i]].name);
-        printf("],\"cells\":%d,\"my_candidates\":%d,\"my_rows\":%d,\"prep_items\":%d,\"prep_idle\":%u,"
-               "\"prep_ms\":%.4f,\"prep_step\":%u,\"cand_ms\":%.3f,\"sum_ms\":%.3f,\"row_ms\":%.3f,\"part_ms\":%.3f,",
-               st, my_ncand(), my_nrows(), (int)prep_total(), (unsigned)s_prep_idle,
-               s_prep_idle ? s_prep_us / 1000.0 / s_prep_idle : 0.0, (unsigned)s_prep_step,
-               s_steps ? s_cand_us / 1000.0 / s_steps : 0.0, s_sum_us / 1000.0 / (s_steps + 1),
-               s_row_us / 1000.0 / (s_steps + 1), s_part_us / 1000.0 / (s_steps + 1));
+        printf("],\"cells\":%d,\"my_rows\":%d,\"deficit\":%d,\"bundle\":%d,\"moved\":%u,\"deficit_used\":%u,"
+               "\"move_ms\":%.4f,\"row_ms\":%.4f,\"init_ms\":%.3f,\"pool_ms\":%.3f,\"pool_steps\":%u,"
+               "\"items_boot\":%u,\"items_idle\":%u,\"items_idle_ms\":%.4f,\"items_step\":%u,",
+               st, my_nrows(), g_node_deficit[g_me], (int)bundle_items(), (unsigned)s_moved, (unsigned)s_deficit_used,
+               s_steps ? s_move_us / 1000.0 / s_steps : 0.0, s_row_us / 1000.0 / (s_steps + 1),
+               s_init_us / 1000.0, s_pool_us / 1000.0, (unsigned)s_pool_target,
+               (unsigned)s_items_boot, (unsigned)s_items_idle,
+               s_items_idle ? s_items_idle_us / 1000.0 / s_items_idle : 0.0, (unsigned)s_items_step);
     }
     printf("\"ops\":{\"mul_idle\":%llu,\"add_idle\":%llu,\"ver_idle\":%llu,\"mul_step\":%llu,\"add_step\":%llu,"
            "\"ver_step\":%llu},\"emu_mul_ms\":%.3f,\"emu_add_ms\":%.3f,\"pace_us\":%u,\"loss_pct\":%d,"
@@ -276,6 +305,7 @@ static int family_of(const char* s) {
     if (!s || !*s || !strcmp(s, "LMOD")) return DES_FAMILY_LMOD;
     if (!strcmp(s, "MONO")) return DES_FAMILY_MONO;
     if (!strcmp(s, "LMOD_RED")) return DES_FAMILY_LMOD_RED;
+    if (!strcmp(s, "LOC")) return DES_FAMILY_LOC;
     return -1;
 }
 
@@ -287,7 +317,13 @@ int main(int argc, char** argv) {
     dep.family = family_of(getenv("DES_FAMILY"));
     dep.steps = env_u32("DES_STEPS", 0);
     dep.seed = env_u32("DES_SEED", 1);
-    if (dep.family < 0) { fprintf(stderr, "DES_FAMILY must be MONO, LMOD or LMOD_RED\n"); return 3; }
+    dep.pool_steps = env_u32("DES_POOL_STEPS", 0);
+    dep.rerand = env_u32("DES_RERAND", 0) != 0;
+    dep.constwork = env_u32("DES_CONSTWORK", 0) != 0;
+    dep.changed_rows = env_u32("DES_CHANGED_ROWS", 0) != 0;
+    dep.local_events = env_u32("DES_LOCAL_EVENTS", 1) != 0;
+    g_dump = env_u32("DES_DUMP", 0) != 0;
+    if (dep.family < 0) { fprintf(stderr, "DES_FAMILY must be MONO, LMOD, LMOD_RED or LOC\n"); return 3; }
     if (const char* m = getenv("DES_NODE_MAP"); m && *m) {
         const char* p = m;
         for (int i = 0; *p && i < DES_MAX_FACTORS; ++i) {
@@ -299,6 +335,9 @@ int main(int argc, char** argv) {
     if (!load_keys()) return 3;
     g_emu_mul_us = (uint32_t)(env_ms("DES_EMU_MUL_MS") * 1000.0 + 0.5);
     g_emu_add_us = (uint32_t)(env_ms("DES_EMU_ADD_MS") * 1000.0 + 0.5);
+    g_emu_row_ms = env_ms("DES_EMU_ROW_MS"); g_emu_addj_ms = env_ms("DES_EMU_ADDJ_MS");
+    g_emu_zt_ms = env_ms("DES_EMU_ZT_MS"); g_emu_rr_ms = env_ms("DES_EMU_RR_MS");
+    if (g_emu_row_ms > 0 || g_emu_zt_ms > 0 || g_emu_rr_ms > 0) g_emu = emu_op;
     g_pace_us = env_u32("DES_PACE_US", 200);
     g_loss_pct = (int)env_u32("DES_LOSS_PCT", 0);
     uint32_t timeout_s = env_u32("DES_RUN_TIMEOUT_S", 7200);
@@ -306,10 +345,12 @@ int main(int argc, char** argv) {
 
     printf("des_container: node %d, the plant and %d supervisor node(s), %s, data %s, P-%d\n",
            dep.node, dep.sup_nodes, family_name(dep.family), DES_DATA_HEADER, DES_CURVE);
-    if (g_emu_mul_us || g_emu_add_us)
-        printf("des_container: EMULATING the ESP32-S3 in the steps: a scalar multiplication takes at least"
-               " %.2f ms, a point addition %.2f ms; frames paced %u us\n",
-               g_emu_mul_us / 1000.0, g_emu_add_us / 1000.0, (unsigned)g_pace_us);
+    if (g_emu_mul_us || g_emu_add_us || g_emu)
+        printf("des_container: EMULATING the ESP32-S3 in the steps: a scalar multiplication %.2f ms, a point"
+               " addition %.2f ms; a row %.2f ms + %.2f ms per point summed, a zero test %.2f ms, a re-randomized"
+               " cell %.2f ms (besides their multiplications); frames paced %u us\n",
+               g_emu_mul_us / 1000.0, g_emu_add_us / 1000.0, g_emu_row_ms, g_emu_addj_ms, g_emu_zt_ms,
+               g_emu_rr_ms, (unsigned)g_pace_us);
 
     if (const char* r = getenv("DES_RECORD"); r && *r && !start_record(r)) return 3;
     if (split_setup(dep)) while (!g_done && !g_halt) split_loop();

@@ -1,0 +1,921 @@
+\documentclass[lettersize,journal]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{booktabs,nicematrix}
+\usepackage{array}
+\usepackage{url}
+\usepackage[ruled,vlined]{algorithm2e}
+\SetAlFnt{\small}\SetAlCapFnt{\small}
+\usepackage{float}
+\usepackage[normalem]{ulem}                          %
+\usepackage{tikz,circuitikz}
+\usetikzlibrary{arrows.meta,fit,positioning}
+
+\newcommand{\Enc}{\mathrm{Enc}}
+\newcommand{\ZT}{\mathrm{ZT}}
+\newcommand{\oplusc}{\boxplus}                       %
+\newcommand{\bigoplusc}{\mathop{\boxplus}\nolimits}  %
+\newtheorem{proposition}{Proposition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{assumption}{Assumption}
+\newtheorem{definition}{Definition}
+\newtheorem{problem}{Problem}
+\newtheorem{example}{Example}
+\newtheorem{remark}{Remark}
+\def\QED{}                                           %
+
+\def\PP#1{{\color{magenta}#1}}                     \def\claude#1{{\color{blue}#1}}                       %
+\newcommand{\LA}[1]{{\color{teal}#1}} %
+\def\AG#1{{\color{red}#1}}                       %
+\newenvironment{ntp}{\def\abstractname{Note to Practitioners}\begin{abstract}}{\end{abstract}}
+\newcommand{\tikzcirc}[1]{\tikz[baseline=(char.base)]\node[draw, circle, inner sep=1.5pt] (char) {#1};}
+\title{Encrypted-State Supervisory Control of Production Systems via Partially Homomorphic Encryption}
+
+%\author{Ana Clara P. Gonçalves, Lucas V. R. Alves and Patrícia N. Pena%
+%\thanks{This study was supported by the Brazilian agencies CAPES through the Academic Excellence Program (PROEX) – Finance Code 001 and FAPEMIG under the grant APQ-02337-26. The third author holds a FAPEMIG-CNPQ-Brazil fellowship (APQ-06580-24) and acknowledges the support of CNPq, MCTI – Ministry of Science and Technology, CISB – Swedish-Brazilian Research and Innovation Centre and Saab AB.}%
+%\thanks{A. C. P. Gonçalves is with the Graduate Program in Electrical Engineering, Universidade Federal de Minas Gerais (UFMG), Av. Antônio Carlos 6627, 31270-901, Belo Horizonte, MG, Brazil (e-mail: anacpg@ufmg.br).}%
+%\thanks{L. V. R. Alves is with the Technical College, UFMG, Belo Horizonte, MG, Brazil (e-mail: lucasvra@ufmg.br).}%
+%\thanks{P. N. Pena is with the Department of Electronics Engineering, UFMG, Belo Horizonte, MG, Brazil (e-mail: ppena@ufmg.br).}%
+%}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Supervisory controllers of manufacturing systems increasingly run on networked embedded devices, where a memory read exposes the controller state and, with it, how the controller will react to future events. This paper shows that the monolithic supervisor of a production system can be executed without its state ever being decrypted, while preserving exactly its closed-loop behavior. The state is a vector of Elliptic Curve ElGamal ciphertexts. The supervisor is completed with artificial transitions that, as we prove, are never taken in the closed loop and make every event a permutation of the ciphertexts, so an additively homomorphic scheme suffices, with 128-bit security on microcontrollers. Each control decision is a homomorphic sum followed by a zero test. The private key is split between a supervisor board and a plant board, so neither can decrypt alone, and signed records of every step let a trusted auditor check the supervisor outputs. We discuss informally what a network observer, the plant and a read of the supervisor memory between steps can learn. On two ESP32-S3 boards, supervisors of linear cluster tools with 45 and 419 states return the original supervisor's decisions in 1.12 s and 2.01 s per step, after a start-up precomputation.
+\end{abstract}
+\begin{ntp}
+    Controllers that coordinate machines, robots and transport in a manufacturing cell increasingly run on small networked devices. If someone reads the memory of such a device, the current state of the controller shows how it will react to coming events, and so reveals how the line is operated. Encrypting that state is the obvious remedy, but a controller that decrypts it at every step is exposed all the same, and encryption methods that work directly on encrypted data are usually too heavy for low-cost hardware. This paper shows how to run this kind of controller with its state encrypted at all times, using a light form of encryption that supports only additions. The controller is modified so that every event only moves encrypted values around, and the paper proves that the production system behaves exactly as with the original controller. The key needed to read the state is split between the controller and the machine it supervises, so neither can read it alone, and signed records of every step let an auditor check afterwards what the controller did. On two low-cost microcontroller boards, controllers for cluster tools with 45 and 419 states decide in about 1.1 and 2.0 seconds per event, after a start-up preparation. This suits slow operations such as wafer transport, not fast machine-level control. Protection holds against eavesdroppers on the network and against a memory read between steps; repeated reads can still link states, and the controller logic is not hidden from whoever reads its memory. Next steps are other types of controllers, a formal security analysis and tests on industrial controllers. The approach also applies to any controller whose state is a list of values with a single active entry.
+\end{ntp}
+\begin{IEEEkeywords}
+Discrete event systems, supervisory control, encrypted control, homomorphic encryption, cybersecurity, manufacturing.
+\end{IEEEkeywords}
+\vspace{-5mm}
+\section{Introduction}
+
+Supervisors synthesized by the Supervisory Control Theory (SCT)~\cite{ramadge1987} are finite automata whose current state alone determines the next control action, and they are increasingly implemented on networked embedded devices in manufacturing cells. %and they are increasingly implemented on networked embedded devices. 
+When such a device is read, its current state becomes a target. Surveys on discrete event systems (DES) cybersecurity catalogue sensor and actuator attacks, attack synthesis and resilient control~\cite{hadjicostis2022,oliveira2023}, and recent works show that an attacker who only observes events can learn enough about an unknown supervisor to synthesize covert attacks~\cite{tai2023,tai2025}. An attacker who can also read the current state knows not only which events the supervisor disables now, which the actuators reveal anyway, but also how it will react to any future sequence of events, which is what such attacks need; the state is therefore sensitive in itself.
+
+This paper asks whether a supervisor can be executed without its state ever being decrypted, while preserving exactly its closed-loop behavior. We show that this is possible for the monolithic supervisors of production systems, using only an additively homomorphic encryption scheme: the state can be encoded as a vector of zeros and ones, the next state is obtained by moving these entries, and each control decision only requires a sum and a test for zero. Since only additions are needed, Elliptic Curve ElGamal suffices, which encrypts the state at the standard 128-bit security level with ciphertexts small enough for a microcontroller. The supervisor runs on one microcontroller (supervisor board) and the plant is attached to a second one (plant board), each of which holds one share of the private key, so that neither can decrypt the state alone. Here, ``never decrypted'' means that no cell of the state is ever decrypted. Section~\ref{sec:informatpriv} discusses what a memory read between steps can reveal.
+
+Encryption is the natural countermeasure, but a supervisor protected by a conventional cipher must decrypt its state before each computation, which exposes the state every time. Homomorphic encryption avoids this by computing directly on encrypted data. Fully homomorphic  encryption~\cite{gentry2009} supports any computation, but its ciphertexts are large (about 110\,kB at 128-bit security~\cite{albrecht2021}) and its operations costly, which makes it hard to run on microcontrollers~\cite{schluter2023,barbosa2025}. Partially homomorphic encryption supports a single operation, such as addition, with small ciphertexts and a modest cost. We therefore use Elliptic Curve ElGamal (EC-ElGamal)~\cite{elgamal1985,miller1986,koblitz1987}, whose ciphertexts on the 128-bit-secure curve secp256r1 take 128~bytes in the implementation (66~bytes if the points are compressed). Paillier's additive scheme~\cite{paillier1999}, common in encrypted control~\cite{schulzedarup2021}, needs 768-byte ciphertexts for the same security~\cite{nist80057}, and splitting its key requires the two parties to generate jointly a modulus that neither can factor~\cite{hazay2019}, whereas an EC-ElGamal key is split by adding two shares (Section~\ref{sec:ecelgamal}).
+
+Encrypted control has advanced mainly for continuous-state plants with linear or predictive controllers~\cite{schulzedarup2021,schluter2023,schlor2025,fauser2025,barbosa2025}, including dynamic controllers for an infinite time horizon~\cite{kim2023dynamic}, with experimental validation on laboratory hardware only recently~\cite{holaza2026}. For DES, the literature is scarcer: besides the encrypted controllers discussed below, it comprises event-based ciphers that conceal the plant--supervisor communication~\cite{lima2022chacha,lima2023}, cryptographic protection of sensors and actuators combined with attack detection~\cite{khoumsi2024}, and supervisor obfuscation, which replaces a supervisor with another one with the same control behavior that attackers cannot exploit~\cite{zhu2019obf,tai2022obf}. Partially homomorphic schemes entered encrypted control with the multiplicatively homomorphic RSA and ElGamal schemes~\cite{kogiso2015}, and splitting a computation between two non-colluding parties is a recurring architecture~\cite{schulzedarup2021}; here, the two parties are the boards, each holding one share of the key of an additive scheme.
+
+Zhou et al.~\cite{zhou2020} write the next state of a supervisor as a product of its encrypted state, event and structure, which needs a scheme that both adds and multiplies ciphertexts; a decryptor next to the actuators decrypts the state and the structure at every step, and the evaluation is a Python simulation of a four-state supervisor. Fritz et al. encrypt logic controllers given as signal interpreted Petri nets with a symmetric somewhat homomorphic scheme over the integers, whose key the plant side holds: in~\cite{fritz2019}, the plant side decrypts the outputs and the marking at every cycle; in~\cite{fritz2026}, published for timed DES, it decrypts only the outputs, the parameters of the controller stay encrypted, and a controller with 46 places and 66 transitions runs on a Raspberry Pi in 4.9 to 105\,ms per cycle. Their security rests on factoring, with moduli of at most 1,500~bits, below the 2,048~bits that NIST requires for 112-bit security~\cite{nist80057}.
+
+This paper differs in four respects: it encrypts the state of the supervisor and proves that the closed-loop languages are preserved (Proposition~\ref{prop:sc}), whereas~\cite{fritz2026} encrypts the parameters of the controller; only additions are needed, so that EC-ElGamal suffices, with ciphertexts of 128 bytes~\cite{nist80057}; the private key is split between the two boards instead of held by the plant side; and a signed record of every step makes the supervisor accountable. Encryption is complementary to obfuscation: it keeps the state vector encrypted while preserving the original control decisions. Its steps take seconds, far longer than the cycles of~\cite{fritz2026}, since every operation works on elliptic-curve points on a microcontroller: a single zero test costs 124\,ms on the ESP32-S3. Unlike \cite{zhou2020,fritz2019,fritz2026}, the tables of the supervisor are not encrypted: they are hidden from the plant board, but not from whoever reads the supervisor board. The method is also not an oblivious automata evaluation~\cite{troncoso2007,mohassel2012,genise2019}: the board that holds the automaton learns the events, and what is protected is the state in the memory of that board. A simpler alternative would be to split the one-hot state between the two boards by additive secret sharing, but applying the permutations and testing each sum for zero would then require the plant board to hold the tables or both boards to interact at every step, whereas here the plant board holds neither the state nor the tables and receives only the decision. In~\cite{goncalves2026sii}, the state vector of a hand-coded monolithic supervisor is encrypted with EC-ElGamal, and its next state and enabled events are computed by homomorphic matrix--vector products on an ESP32 microcontroller. Processing one event of the six-state small factory took about 2.6\,s, because the number of homomorphic additions grows with the square of the number of states, and the private key and the encrypted state shared one microcontroller, so their separation was only logical.
+
+This paper replaces the products with moves of ciphertexts. For the monolithic supervisors of production systems, the state is a vector with a single 1, an event rearranges its entries, and the decisions are sums of them, so that the encrypted closed loop returns exactly the decisions of the unencrypted supervisor. A step costs one sum and one zero test per controllable event, and the encrypted state stops tracking the plant only if the plant executes an event outside the model $G$, or a disabled event. The contributions are:
+\begin{enumerate}
+\item a completion of the monolithic supervisor of a production system that makes every event a permutation of the state vector, with a proof that the closed-loop languages are preserved, so that an additively homomorphic scheme suffices and the state can be encrypted at the 128-bit security level on microcontrollers;
+\item a protocol between two microcontrollers in which the private key is split between the supervisor and the plant, and in which a trusted auditor can verify discrepancies in the signed outputs against the committed tables;
+\item a running example with every computation on a small elliptic curve, and an experimental validation on two ESP32-S3 boards with the supervisors of linear cluster tools with two and three clusters.
+\end{enumerate}
+
+Section~\ref{sec:prelim} recalls SCT and EC-ElGamal, Section~\ref{sec:problem} states the problem, Section~\ref{sec:method} presents the method illustrating in a running example, Section~\ref{sec:impl} discusses implementation aspects, Section~\ref{sec:results} reports the experiments, Section~\ref{sec:security} discusses security and limitations, and Section~\ref{sec:concl} concludes the paper.
+
+%\vspace{-3mm}
+\section{Preliminaries}
+\label{sec:prelim}
+
+\subsection{Discrete Event Systems and Supervisory Control}
+
+An alphabet $\Sigma$ is a finite set of events, and $\Sigma^*$ is the set of all finite strings of events, including the empty string $\varepsilon$. A language
+$L\subseteq\Sigma^*$ is a set of strings, and its prefix closure $\overline{L}$
+contains every prefix of its strings. A deterministic automaton
+$G=(Q,\Sigma,\delta,q_0,Q_m)$ has a finite set of states $Q$, an alphabet
+$\Sigma$, a partial transition function $\delta:Q\times\Sigma\to Q$, an initial
+state $q_0$ and a set of marked states $Q_m$. The extended transition function  follows standard DES  notation~\cite{cassandras2021}, $\delta:Q\times\Sigma^*\to Q$. Automaton $G$ generates the language
+$\mathcal{L}(G)$ of the strings that can be executed from $q_0$ and marks the
+language $\mathcal{L}_m(G)$ of strings that end in a marked state~\cite{cassandras2021}.
+
+In SCT~\cite{ramadge1987}, the plant $G=(Q,\Sigma,\delta,q_0,Q_m)$ describes the behavior of the free system, and a specification restricts its behavior. The alphabet is partitioned into controllable events $\Sigma_c$, which a supervisor may disable, and uncontrollable events $\Sigma_u$, which it cannot prevent. A language $K\subseteq\mathcal{L}_m(G)$ is controllable with respect to $G$ if
+$\overline{K}\Sigma_u\cap\mathcal{L}(G)\subseteq\overline{K}$. When the desired
+language $K$ is not controllable, the least restrictive nonblocking supervisor implements its supremal controllable sublanguage $\mathrm{Sup}\,\mathcal{C}(K,G)\subseteq K$.
+
+To ensure desirable properties of the system, we adopt the formalism of a production system, adapted from \cite{VilelaPena16}:
+
+\begin{definition}
+\label{def:production_system}
+A production system $G$ is a system composed of $n$ subsystems $\hat{G}_i=\left(Q_i, \Sigma_i, \delta_i, q_{0_i}, Q_{m_i}\right), i \in I, I=\{1, \ldots, n\}$ where:
+     \begin{enumerate}
+         \item[i)]$G=\|_{i=1}^n \hat{G}_i, \Sigma=\bigcup_{i=1}^n \Sigma_i$;
+         \item[ii)] $\Sigma_i \cap \Sigma_j=\emptyset, i, j \in I$ with $i \neq j$;
+\item[iii)] every event $\sigma\in\Sigma_i$ labels exactly one transition of $\hat{G}_i$.
+     \end{enumerate}
+ \end{definition}
+Item~iii) of Definition~\ref{def:production_system} guarantees that $\delta_i(\cdot,\sigma)$ has a single source state and is injective. This is natural in production systems, where each event is either ``start'' or ``finish'' of a stage of a resource.
+
+\begin{assumption}
+\label{ass:spec}
+The specification $E$ is given by automata $E_1,\dots,E_m$ with alphabets
+$\Sigma_{E_j}\subseteq\Sigma$, such that every event $\sigma\in\Sigma_{E_j}$
+labels at most one transition of $E_j$, $E=E_1\|\cdots\|E_m$ and $K=\mathcal{L}_m(G\|E)$.
+\end{assumption}
+This assumption is reasonable for specifications that model coordination problems, such as mutual exclusion and buffer control, which are common in production systems and in which each event typically marks a single change of the specification state.
+
+We implement the monolithic supervisor with the subautomaton of $G\|E$, $S=(Q_S,\Sigma_S,\delta_S,q_{0S},Q_{mS})$ such that $\Sigma_S=\Sigma$, $\mathcal{L}_m(S)=\mathrm{Sup}\,\mathcal{C}(K,G)$, whose states are numbered $Q_S=\{1,\dots,|Q_S|\}$, and a disablement structure $\Gamma:Q_S\rightarrow 2^{\Sigma_c}$ that represents the control action that the supervisor applies in order to restrict the plant to the legal behavior.  As usual in SCT, $\Gamma(q)$ is the set of controllable events that the plant can execute at the plant component of $q$ and that $S$ does not define.
+
+\begin{lemma}
+\label{lem:inj}
+Under Definition~\ref{def:production_system} and Assumption~\ref{ass:spec},
+$\delta_S(\cdot,\sigma)$ is injective for every $\sigma\in\Sigma$.
+\end{lemma}
+\textit{Proof:} Since $S$ is a subautomaton of $G\|E$, $\delta_S$ is the restriction of
+$\delta_{G\|E}$ to the states of $S$. Let $q,q'$ be states of $S$ with $\sigma$ defined at both and $\delta_S(q,\sigma)=\delta_S(q',\sigma)$.  The components whose alphabet does not contain $\sigma$ do not move, so they coincide in $q$ and $q'$.
+The remaining components are the only $\hat G_i$ with $\sigma\in\Sigma_i$ (item ii)) and the $E_j$ with $\sigma\in\Sigma_{E_j}$. In each of them $\sigma$ labels a single transition (item iii) and Assumption~\ref{ass:spec}), so $q$ and $q'$ have the same source there. Hence $q=q'$. \hfill $\blacksquare$
+%\vspace{-4mm}
+\subsection{EC-ElGamal}
+\label{sec:ecelgamal}
+The points of an elliptic curve over a finite field, together with a point at infinity $\mathcal{O}$, form a group under point addition~\cite{miller1986,koblitz1987}, in which $\mathcal{O}$ plays the role of zero: $X+\mathcal{O}=X$ for every point $X$. Adding a point $P$ to itself $r$ times gives the scalar multiplication $rP$, also written $r\cdot P$, the most expensive operation of elliptic-curve cryptography. We take a point $P$ whose multiples form a group of prime order $N$, so that $NP=\mathcal{O}$ and the numbers that multiply a point can be reduced modulo $N$. Recovering $r$ from $rP$, the elliptic-curve discrete logarithm, is computationally hard, which is necessary for the scheme to be secure.
+
+In EC-ElGamal~\cite{elgamal1985}, the owner of the keys picks a random private key $k$ in $\{1,\dots,N-1\}$ and publishes the public key $Y=kP$. A message
+$m$ is encrypted with a fresh random number $r$ as the pair of points
+\begin{equation}
+\Enc_Y(m)=(U,V)=(rP,\;mP+rY).
+\label{eq:enc}
+\end{equation}
+Because a new $r$ is drawn at each encryption, encrypting the same message twice gives two different pairs, and under the decisional Diffie--Hellman assumption nobody without $k$ can tell whether a pair encrypts 0 or 1. Intuitively, $rY$ is a mask that hides $mP$, and only the holder of $k$ can remove it: since $kU=k(rP)=r(kP)=rY$, the holder computes
+$V-kU=mP+rY-rY=mP$. Our
+implementation computes $-kU$ as $(N-k)\,U$, since $NU=\mathcal{O}$. Here the message is mapped to the exponent, as $mP$, which is called lifted EC-ElGamal; this lifting is what makes the scheme additively homomorphic.
+
+Adding two ciphertexts point by point,
+$(U,V)\oplusc(U',V')=(U+U',\,V+V')$, gives an encryption of the
+sum of the messages: $\Enc_Y(m_1)\oplusc\Enc_Y(m_2)$ encrypts $m_1+m_2$ with randomness $r_1+r_2$. In particular, adding a fresh encryption of zero to a ciphertext, $c\oplusc\Enc_Y(0)$, gives a new ciphertext of the same message that cannot be linked to $c$ without the private key; this is called re-randomization. EC-ElGamal is therefore partially homomorphic: it adds encrypted values, but it cannot multiply two ciphertexts. Recovering $m$ from $mP$ would require a discrete logarithm, but this paper only needs to know whether $m$ is zero. For a ciphertext $c=(U,V)$, the zero test is
+\begin{equation}
+\ZT(c)=\begin{cases}0, & \text{if } V+(N-k)\,U=\mathcal{O},\\
+1, & \text{otherwise,}\end{cases}
+\label{eq:zt}
+\end{equation}
+which costs one scalar multiplication and one point addition. Since every message in this paper is 0 or 1 and only a few of them are added, a sum encrypts zero if and only if all its terms do, so a sum followed by a zero test computes a logical OR.
+
+\textit{Split key.} The private key can be split between two parties~\cite{desmedt1989}. Each draws its own share, $k_1$ or $k_2$, and publishes $Y_1=k_1P$ or $Y_2=k_2P$; both encrypt under $Y=Y_1+Y_2=(k_1+k_2)P$, and nobody ever holds $k=k_1+k_2$. A ciphertext $(U,V)$ under $Y$ is then decrypted in two parts: the first party computes $D=(N-k_1)\,U$, and the second computes $V+D+(N-k_2)\,U=V-kU=mP$. In such a case, the zero test of \eqref{eq:zt} needs to be modified:
+\begin{equation}
+\ZT(U,V,D)=\begin{cases}0, & \text{if } V+D+(N-k_2)\,U=\mathcal{O},\\
+1, & \text{otherwise.}\end{cases}
+\label{eq:ztd}
+\end{equation}
+
+Each party proves that it knows its share with a Schnorr proof~\cite{schnorr1991}; otherwise, the party that publishes last could choose $Y_2=aP-Y_1$, and the joint key would be $aP$, which that party alone could use.
+
+To simplify the notation, the remainder of the paper uses $c$ and $c'$ for the encrypted current and next state, respectively, given that event $\sigma\in\Sigma_S$ was executed; $c[j]$, $1\leq j\leq |Q_S|$, is an encryption of the bit $x[j]$ of the state vector $x$ of Section~\ref{sec:tables}, that is, a pair $(rP,\,mP+rY)$ of (\ref{eq:enc}) with its own random $r$; $d_c$ is the encrypted control \textit{decision}, calculated from the encrypted current state and the disablement structure. $\oplusc$ is the homomorphic sum, and $\ZT(\cdot)$ is the zero test~(\ref{eq:zt}), which returns 1 if its argument encrypts a nonzero value and 0 otherwise. From now on, keys and points only appear in the numbers of the running example. The appendix illustrates the lower level ciphertext of the EC-ElGamal by replacing the points by the actual ciphertexts for a small elliptic curve.
+\section{Problem Formulation}
+\label{sec:problem}
+Consider a production system controlled by a monolithic supervisor $S$. The supervisor runs on a microcontroller, the \emph{supervisor board}, and a second microcontroller, the \emph{plant board}, is attached to the plant. The two boards communicate over a network, as in Fig.~\ref{fig:my_label}. The attacker can observe the network and read the memory of one of the two boards, for instance through a memory dump.
+
+\begin{problem}\label{prob:main}
+Design a protocol between the supervisor board, which holds the structure of $S$, and the plant board, which applies disablements and reports the observed events, such that:
+\begin{enumerate}
+\item \textbf{Correctness:} after every string of the closed loop, the plant board obtains the decision of $S$ in its current state;
+\item \textbf{State protection:} no cell of the state is ever decrypted, and neither board can decrypt one alone. We analyze a read of the supervisor board between steps, after it has erased the event and the temporary secrets of the completed step.
+
+\item \textbf{Privacy:} protect event and decision contents from passive network observers. The analysis in Section~\ref{sec:security} accounts for the information exposed through traffic metadata and memory reads, as well as inferences from the model and the observations available to each party.
+\item \textbf{Accountability:} A trusted auditor can attribute discrepancies in signed outputs when the commitment opens and the relevant records are available.
+\end{enumerate}
+\end{problem}
+\begin{figure}[!ht] \centering \resizebox{.7\columnwidth}{!}{ \begin{circuitikz} \tikzstyle{every node}=[font=\fontsize{10.2pt}{13.3pt}\selectfont]
+\draw (3.75,16.5) rectangle (6.25,16); \node[ font=\fontsize{6.8pt}{8.9pt}\selectfont, inner xsep=0.080cm, inner ysep=0.085cm ] at (5,16.25) {Supervisor ($k_S$)};
+\node[anchor=east,inner sep=0] at (3.65,16.25) {\includegraphics[height=0.35cm]{attacker.pdf}};
+\node[anchor=east,inner sep=0] at (3.65,14.6875) {\includegraphics[height=0.35cm]{attacker.pdf}};
+\draw (3.75,15) rectangle (6.25,14.5); \node[ font=\fontsize{6.8pt}{8.9pt}\selectfont, inner xsep=0.080cm, inner ysep=0.085cm ] at (5,14.75) {Plant ($k_P$)};
+\draw[-{Stealth[scale=1.5]}] (4.125,15) -- (4.125,16);
+\draw[-{Stealth[scale=1.5]}] (5.875,16) -- (5.875,15); %
+\node[ font=\fontsize{6.8pt}{8.9pt}\selectfont, inner xsep=0.080cm, inner ysep=0.085cm ] at (3.3,15.75) {Event $\sigma$ }; \node[ font=\fontsize{6.8pt}{8.9pt}\selectfont, inner xsep=0.080cm, inner ysep=0.085cm ] at (6.75,15.5) {Decisions,};
+\node[ font=\fontsize{6.8pt}{8.9pt}\selectfont, inner xsep=0.080cm, inner ysep=0.085cm ] at (6.75,15.25) {encrypted};
+\end{circuitikz} }%
+\caption{The supervisor board, which holds the share $k_S$ of the private key, the tables and the encrypted state, and the plant board, which holds the share $k_P$ and observes the events $\sigma$; all the traffic is encrypted or authenticated. An attacker may read either board and record the network.} \label{fig:my_label} \end{figure}
+%\vspace{-6mm}
+\section{Methodology}
+\label{sec:method}
+
+This section presents the method on a running example. Each stage of the method is first explained in general and then computed with numbers on the example. Throughout, $\sigma$ denotes the event that occurs, $\tau$ an event whose \textit{decision}  is computed, and a step is the processing of one event by the two boards.
+
+\begin{example}\label{ex:S1}
+Consider the supervisor $S$ with $Q_S=\{1,2,3,4\}$, $\Sigma_S=\{\alpha_1, \alpha_2, \beta_1, \beta_2\}$, $\Sigma_c=\{\alpha_1,\alpha_2\}$.  The red dashed lines give the disablement function of the supervisor: $\Gamma(1)=\Gamma(2)=\{\alpha_2\}$ and $\Gamma(3)=\Gamma(4)=\{\alpha_1\}$. This $S$ is obtained, for instance, from a plant $G=\hat G_1\|\hat G_2$, where $\hat G_i$ alternates $\alpha_i$ and $\beta_i$, and a specification $E_1$ that imposes the cyclic order $\alpha_1\beta_1\alpha_2\beta_2$; both satisfy Definition~\ref{def:production_system} and Assumption~\ref{ass:spec}.
+\begin{figure}[h]
+\begin{center}
+{\footnotesize \begin{tikzpicture}[scale=0.12]
+\tikzstyle{every node}+=[inner sep=0pt]
+\draw [black] (11.7,-16.8) circle (3);
+\draw (11.7,-16.8) node {$1$};
+\draw[red, dashed] (11.7,-13.8)-- ++(0,4) node[above, inner sep=1pt] {$\alpha_2$};
+\draw [black] (11.7,-16.8) circle (2.4);
+\draw [black] (25.6,-16.8) circle (3);
+\draw (25.6,-16.8) node {$2$};
+\draw[red, dashed] (25.6,-13.8)-- ++(0,4) node[above, inner sep=1pt] {$\alpha_2$};
+\draw [black] (25.6,-29) circle (3);
+\draw (25.6,-29) node {$3$};
+\draw[red, dashed] (28.6,-29)-- ++(4,0) node[right, inner sep=1pt] {$\alpha_1$};
+\draw [black] (11.7,-29) circle (3);
+\draw (11.7,-29) node {$4$};
+\draw[red, dashed] (8.7,-29)-- ++(-4,0) node[left, inner sep=1pt] {$\alpha_1$};
+
+\draw [black] (6.7,-13.8) -- (9.13,-15.26);
+\draw (6.06,-12.54) node [left] {$S$};
+\fill [black] (9.13,-15.26) -- (8.7,-14.42) -- (8.18,-15.27);
+\draw [black] (14.7,-16.8) -- (22.6,-16.8);
+\fill [black] (22.6,-16.8) -- (21.8,-16.3) -- (21.8,-17.3);
+\draw (18.65,-16.3) node [above] {$\alpha_1$};
+\draw [black] (25.6,-19.8) -- (25.6,-26);
+\fill [black] (25.6,-26) -- (26.1,-25.2) -- (25.1,-25.2);
+\draw (25.1,-22.9) node [left] {$\beta_1$};
+\draw [black] (22.6,-29) -- (14.7,-29);
+\fill [black] (14.7,-29) -- (15.5,-29.5) -- (15.5,-28.5);
+\draw (18.65,-28.5) node [above] {$\alpha_2$};
+\draw [black] (11.7,-26) -- (11.7,-19.8);
+\fill [black] (11.7,-19.8) -- (11.2,-20.6) -- (12.2,-20.6);
+\draw (12.2,-22.9) node [right] {$\beta_2$};
+\end{tikzpicture}}
+\caption{Supervisor $S$ of Example~\ref{ex:S1}, with disablements represented in red.}
+\label{fig:S}
+\end{center}
+\end{figure}
+\end{example}
+%\vspace{-10mm}
+\subsection{Representing the supervisor through matrices}
+\label{sec:tables}
+In order to implement the cryptography, the monolithic supervisor is represented with matrices.
+\begin{definition}[Matrix Representation of a Supervisor $S$]
+Let $S = (Q_S, \Sigma_S, \delta_S, q_{0S}, Q_{mS})$ be a monolithic supervisor automaton for a production system and $\Gamma$ its disablement structure. The matrix representation of the supervisor $S$ consists of a set of event transition matrices $\{\mathbf{B}_\sigma\}_{\sigma \in \Sigma_S}$ and the disablement matrix $\mathbf{R}$:
+\begin{itemize}
+    \item[-] For each event $\sigma \in \Sigma_S$, the transition matrix $\mathbf{B}_\sigma \in \{0, 1\}^{|Q_S| \times |Q_S|}$ is defined entrywise by:
+    \begin{equation}
+    (\mathbf{B}_\sigma)_{ij} =
+    \begin{cases}
+    1, & \text{if } \delta_S(j, \sigma) = i, \\
+    0, & \text{otherwise},
+    \end{cases}
+    \end{equation}
+    for $i, j \in \{1, \dots, |Q_S|\}$.
+    Each column $j$ of $\mathbf{B}_\sigma$ contains at most one $1$ because $S$ is deterministic, and each row contains at most one $1$ by Lemma~\ref{lem:inj}.
+
+    \item[-] The matrix $\mathbf{R} \in \{0, 1\}^{|\Sigma_S| \times |Q_S|}$ is defined entrywise by:
+    \begin{equation}
+    (\mathbf{R})_{kj} =
+    \begin{cases}
+    1, & \text{if } \tau_k\in \Gamma(j),  \\
+    0, & \text{otherwise},
+    \end{cases}
+    \end{equation}
+    for $j \in Q_S$ and $k \in \{1, \dots, |\Sigma_S|\}$. Each row $k$ of $\mathbf{R}$ represents the states in which such event $\tau_k\in\Sigma_S$ is disabled.
+\end{itemize}
+\end{definition}
+
+The $\mathbf{B}_{\sigma}$ matrices represent the transition rules, with dimension $|Q_S|\times |Q_S|$ and $\mathbf{R}$ has dimension $|\Sigma_S|\times |Q_S|$.
+
+The evolution of the system is computed as follows.
+
+\begin{definition}[System dynamics] Given a 1-hot current state matrix $|Q_S|\times 1$, %
+where $x[j] = 1$ for active state $j$ and $0$ otherwise:
+\begin{itemize}
+    \item[-] The control decision (disablements) vector $d \in \{0, 1\}^{|\Sigma_S|}$ in state $x$ is computed as:%
+    \begin{equation}
+    d = \mathbf{R}\cdot x
+    \end{equation}
+    where $d[k] = 1$ indicates that event $\tau_k$ is disabled in the current state.
+    \item[-] Upon execution of an allowed event $\sigma \in \Sigma_S$, the updated state vector $x'$ is calculated by:%
+    \begin{equation}
+    x' = \mathbf{B}_\sigma\cdot x
+    \end{equation}%
+\end{itemize}
+\end{definition}
+
+\begin{example}\label{ex:S2} Consider $S$ of Example \ref{ex:S1}. The initial state ~1 is represented by $x=(1,0,0,0)^{\top}$, and
+{\setlength{\arraycolsep}{2.2pt}\renewcommand{\arraystretch}{0.85}%
+\begin{gather*}
+\mathbf{B}_{\alpha_1}\!=\!\begin{pmatrix}0&0&0&0\\1&0&0&0\\0&0&0&0\\0&0&0&0\end{pmatrix}\!,\,
+\mathbf{B}_{\beta_1}\!=\!\begin{pmatrix}0&0&0&0\\0&0&0&0\\0&1&0&0\\0&0&0&0\end{pmatrix}\!,\,
+\mathbf{B}_{\alpha_2}\!=\!\begin{pmatrix}0&0&0&0\\0&0&0&0\\0&0&0&0\\0&0&1&0\end{pmatrix}\!,\\
+\mathbf{B}_{\beta_2}\!=\!\begin{pmatrix}0&0&0&1\\0&0&0&0\\0&0&0&0\\0&0&0&0\end{pmatrix}\!,\quad
+\mathbf{R}\!=\!\begin{pmatrix}0&0&1&1\\1&1&0&0\\0&0&0&0\\0&0&0&0\end{pmatrix}\!.
+\end{gather*}}%
+A 1 in position $b_{21}$ of $\mathbf{B}_{\alpha_1}$ means that there is a transition from state $j=1$ to state $i=2$ with event $\alpha_1$. The rows of $\mathbf{R}$, with $\tau_1=\alpha_1$, $\tau_2=\alpha_2$, $\tau_3=\beta_1$ and $\tau_4=\beta_2$, implement the disablement structure $\Gamma$. So, since $\alpha_1=\tau_1$ is disabled in states $3,4\in Q_S$ ($\alpha_1\in\Gamma(3)\cap \Gamma(4)$), $(\mathbf{R})_{1,3}=(\mathbf{R})_{1,4}=1$ and $(\mathbf{R})_{1,1}=(\mathbf{R})_{1,2}=0$. Without encryption, the decisions at the initial state are
+    {\setlength{\arraycolsep}{2.2pt}\renewcommand{\arraystretch}{0.85}%
+\begin{equation}\label{eq:Rx}
+d=\mathbf{R}\cdot x=
+\begin{pmatrix}0&0&1&1\\1&1&0&0\\0&0&0&0\\0&0&0&0\end{pmatrix}\cdot
+\begin{pmatrix}1\\0\\0\\0\end{pmatrix}=\begin{pmatrix}0\\1\\0\\0\end{pmatrix},
+\end{equation}}%
+which represents the disablement of $\alpha_2$ at the initial state~1.
+
+Considering the occurrence of $\alpha_1$ in the plant, next state is:
+ {\setlength{\arraycolsep}{2.2pt}\renewcommand{\arraystretch}{0.85}
+ \begin{equation}\label{eq:Bx}
+x'=\mathbf{B}_{\alpha_1}\cdot x=
+\begin{pmatrix}0&0&0&0\\1&0&0&0\\0&0&0&0\\0&0&0&0\end{pmatrix}\cdot
+\begin{pmatrix}1\\0\\0\\0\end{pmatrix}=\begin{pmatrix}0\\1\\0\\0\end{pmatrix}
+\end{equation}}
+which represents that next state is $2$ ($x'[2]=1)$.\hfill $\lhd$
+\end{example}
+
+In Example~\ref{ex:S2}, each $\mathbf{B}_\sigma$ has zero rows. The \textit{completion} is computed offline from the tables of $S$, and does not change the control action, which is still given by $\Gamma$.
+\begin{definition}[Completion]\label{def:Sc}
+    Let $S=(Q_S,\Sigma_S,\delta_S,q_{0S},Q_{mS})$ be the monolithic supervisor of Section~\ref{sec:prelim}, with disablement structure $\Gamma$, for a production system $G$ (Definition~\ref{def:production_system}) and a specification satisfying Assumption~\ref{ass:spec}. Define $S^c=(Q^c_S,\Sigma_S,\delta_S^c,q^c_{0S},Q^c_{mS})$, with disablement structure $\Gamma^c$, such that:
+    \begin{enumerate}
+    \item $Q^c_S=Q_S$, $q^c_{0S}=q_{0S}$ and $Q^c_{mS}=Q_{mS}$;
+        \item The transition function $\delta^c_S:Q^c_S\times \Sigma_S\rightarrow Q^c_S$:
+        \begin{equation}\label{eq:deltaSc}
+        \begin{aligned}
+             \delta_S^c(q,\sigma) =
+           \begin{cases}
+                \delta_S(q,\sigma) & \text{ if } \delta_{S}(q, \sigma)!,\\
+q' & \text{if } \delta_S(q,\sigma) \text{ is undefined and }\\ &\delta_S(q',\sigma)=q
+     \text{ for some } q'\neq q,\\
+                q & \text{ otherwise.}\\
+         \end{cases}
+\end{aligned}
+\end{equation}
+\item $\Gamma^c=\Gamma$.
+   \end{enumerate}
+\end{definition}
+For $S^c$, which defines every event at every state, the closed loop $S^c\|G$ is understood under the control action $\Gamma^c$: after $s$, the event \(\sigma\) is admissible if and only if $s\sigma\in\mathcal{L}(G)$ and $\sigma\notin\Gamma^c(\delta^c_S(q_{0S},s))$. Marked strings reach a marked state in both the plant and the completed supervisor.
+
+In~\eqref{eq:deltaSc}, the second case reverses an original transition into $q$, and the third adds a self-loop at the remaining states. This yields a permutation of $Q_S$ if no state is the target of two $\sigma$-transitions
+(Lemma~\ref{lem:inj}) and the target of a $\sigma$-transition has no $\sigma$ defined, which the next lemma shows.
+\begin{lemma}\label{lem:perm} Under Definition~\ref{def:production_system} and Assumption~\ref{ass:spec}, for every $\sigma\in\Sigma_S$ and every state $q$ of $S$ with $\delta_S(q,\sigma)!$, either $\delta_S(q,\sigma)=q$ or $\sigma$ is not defined at $\delta_S(q,\sigma)$. Hence $\delta^c_S(\cdot,\sigma)$ in~\eqref{eq:deltaSc} is a permutation of $Q_S$ that only swaps pairs of states and fixes the others, and $\mathbf{B}^c_\sigma$ has exactly one $1$ in each row and each column.
+\end{lemma}
+\textit{Proof:} Let $q'=\delta_S(q,\sigma)\neq q$. Some component moved along its only $\sigma$-transition $s\to t$ with $s\neq t$: it is in $s$ at $q$ and in $t$ at $q'$. Since $\sigma$ is defined only at $s$ in that component, it is not defined there at $q'$. As $\delta_S$ is the restriction of $\delta_{G\|E}$, $\sigma$ can be defined at $q'$ only
+if it is defined in every component whose alphabet contains it; hence it is not defined at $q'$. By Lemma~\ref{lem:inj}, $q$ is the only source of $q'$. Hence~\eqref{eq:deltaSc} swaps $q$ and $q'$. The nontrivial original transitions form disjoint source--target pairs by injectivity and the absence of an outgoing $\sigma$-transition at every such target. The completion swaps each pair and fixes all states outside those pairs.
+\hfill $\blacksquare$\\
+
+Lemma~\ref{lem:perm} shows that $S^c$ is a valid completion, in the sense that every
+$\mathbf{B}^c_\sigma$ is a permutation matrix. It remains to show that the added
+transitions do not alter the closed loop: they exist only to fill the empty rows of
+$\mathbf{B}_\sigma$ and are never taken when the plant follows $S^c$ under $\Gamma^c$.
+The supervisor $S$ is the nonblocking realization obtained by synthesis, so $\mathcal L(S)=\overline{\mathcal L_m(S)}$.
+\begin{lemma}\label{lem:art}
+Let $s\in\mathcal{L}(S^c\|G)$. Then $s\in\mathcal{L}(S)$ and
+$\delta^c_S(q_{0S},s)=\delta_S(q_{0S},s)$: the artificial transitions are never taken in the closed loop.
+\end{lemma}
+\textit{Proof:} Induction on $|s|$. The case $s=\varepsilon$ is trivial. Let $s\sigma\in\mathcal{L}(S^c\|G)$ and $q=\delta_S(q_{0S},s)=\delta^c_S(q_{0S},s)$,
+which holds by the induction hypothesis. Since $s\sigma\in\mathcal{L}(S^c\|G)$,
+$\sigma$ is executable by the plant at the plant component of $q$ and
+$\sigma\notin\Gamma^c(q)=\Gamma(q)$.
+If $\sigma\in\Sigma_c$, the definition of $\Gamma$ gives $\sigma\in\Sigma_S(q)$, because every controllable event that the plant can execute and that $S$ does not define belongs to $\Gamma(q)$. If $\sigma\in\Sigma_u$, the controllability of
+$\overline{\mathcal{L}_m(S)}=\mathcal{L}(S)$ and $s\in\mathcal{L}(S)$,
+$s\sigma\in\mathcal{L}(G)$ give $s\sigma\in\mathcal{L}(S)$.
+In both cases $\sigma$ is defined at $q$ in $S$, so
+$\delta^c_S(q,\sigma)=\delta_S(q,\sigma)$ by the first case of~\eqref{eq:deltaSc}.\hfill $\blacksquare$
+
+Hence, by Lemmas~\ref{lem:inj} and~\ref{lem:perm}, each $\mathbf{B}^c_\sigma$ has exactly one $1$ in each row and each column, and the closed-loop behavior is preserved (Lemma~\ref{lem:art} and Proposition~\ref{prop:sc}).
+
+\begin{example}
+    Let $S$ be as in Fig.~\ref{fig:S}. Using Def.~\ref{def:Sc}, the new supervisor $S^c$ is presented in Fig~\ref{fig:Sc}, with the added transitions represented in gray. Notice in Fig.~\ref{fig:Sc} that the disablement structure is kept the same.
+   {\footnotesize \begin{figure}[h]
+        \centering
+\begin{center}
+{\footnotesize \begin{tikzpicture}[scale=0.11]
+\tikzstyle{every node}+=[inner sep=0pt]
+\draw [black] (60.7,-29) circle (3);
+\draw (60.7,-29) node {$3$};
+\draw[red, dashed] (63.7,-29)-- ++(4,0) node[right, inner sep=1pt] {$\alpha_1$};
+\draw [black] (42.4,-13.8) circle (3);
+\draw (42.4,-13.8) node {$1$};
+\draw[red, dashed] (42.4,-10.8)-- ++(0,4) node[above, inner sep=1pt] {$\alpha_2$};
+\draw [black] (42.4,-13.8) circle (2.4);
+\draw [black] (60.7,-13.8) circle (3);
+\draw (60.7,-13.8) node {$2$};
+\draw[red, dashed] (60.7,-10.8)-- ++(0,4) node[above, inner sep=1pt] {$\alpha_2$};
+\draw [black] (42.4,-29) circle (3);
+\draw (42.4,-29) node {$4$};
+\draw[red, dashed] (39.4,-29)-- ++(-4,0) node[left, inner sep=1pt] {$\alpha_1$};
+\draw [black] (37.5,-9.7) -- (40.1,-11.87);
+\draw (36.95,-8.26) node [left] {$S^c$};
+\fill [black] (40.1,-11.87) -- (39.81,-10.98) -- (39.16,-11.74);
+\draw [black] (45.4,-13.8) -- (57.7,-13.8);
+\fill [black] (57.7,-13.8) -- (56.9,-13.3) -- (56.9,-14.3);
+\draw (51.55,-13.3) node [above] {$\alpha_1$};
+\draw [black] (60.7,-16.8) -- (60.7,-26);
+\fill [black] (60.7,-26) -- (61.2,-25.2) -- (60.2,-25.2);
+\draw (61.2,-21.4) node [right] {$\beta_1$};
+\draw [black] (42.4,-26) -- (42.4,-16.8);
+\fill [black] (42.4,-16.8) -- (41.9,-17.6) -- (42.9,-17.6);
+\draw (41.9,-21.4) node [left] {$\beta_2$};
+\draw [black] (57.7,-29) -- (45.4,-29);
+\fill [black] (45.4,-29) -- (46.2,-29.5) -- (46.2,-28.5);
+\draw (51.55,-29.5) node [below] {$\alpha_2$};
+\draw [gray] (43.094,-10.893) arc (194.311:-93.689:2.25);
+\draw (49.1,-8.11) node [above] {\color{gray}$\alpha_2,\beta_1$};
+\fill [gray] (45.13,-12.58) -- (46.03,-12.87) -- (45.78,-11.9);
+\draw [gray] (61.838,-11.037) arc (185.35054:-102.64946:2.25);
+\draw (66.31,-7.89) node [right] {\color{gray}$\alpha_2,\beta_2$};
+\fill [gray] (63.59,-13.02) -- (64.43,-13.45) -- (64.34,-12.45);
+\draw [gray] (62.089,-26.354) arc (180.02737:-107.97263:2.25);
+\draw (66.74,-23.65) node [right] {\color{gray}$\alpha_1,\beta_2$};
+\fill [gray] (63.65,-28.49) -- (64.45,-28.99) -- (64.44,-27.99);
+\draw [gray] (39.47,-28.412) arc (286.39039:-1.60961:2.25);
+\draw (36.48,-23.47) node [left] {\color{gray}$\alpha_1,\beta_1$};
+\fill [black] (41.08,-26.32) -- (41.34,-25.41) -- (40.38,-25.69);
+\draw [gray] (58.122,-15.325) arc (-64.93863:-115.06137:15.515);
+\fill [gray] (44.98,-15.32) -- (45.49,-16.12) -- (45.91,-15.21);
+\draw (51.55,-17.29) node [below] {\color{gray}$\alpha_1$};
+\draw [gray] (59.261,-26.375) arc (-157.80307:-202.19693:13.168);
+\fill [gray] (59.26,-16.43) -- (58.5,-16.98) -- (59.42,-17.35);
+\draw (57.79,-21.4) node [left] {\color{gray}$\beta_1$};
+\draw [gray] (45.012,-27.534) arc (113.96721:66.03279:16.094);
+\fill [gray] (58.09,-27.53) -- (57.56,-26.75) -- (57.15,-27.67);
+\draw (51.55,-25.65) node [above] {\color{gray}$\alpha_2$};
+\draw [gray] (43.754,-16.47) arc (20.72473:-20.72473:13.93);
+\fill [gray] (43.75,-26.33) -- (44.51,-25.76) -- (43.57,-25.4);
+\draw (45.16,-21.4) node [right] {\color{gray}$\beta_2$};
+\end{tikzpicture}}
+\end{center}
+        \caption{Automaton that implements $S^c$, with disablements represented in red.}
+        \label{fig:Sc}
+    \end{figure}}
+\end{example}
+The matrices $\mathbf{B}^c_\sigma$ taken from $S^c$ are:
+{\setlength{\arraycolsep}{2.2pt}\renewcommand{\arraystretch}{0.85}%
+\begin{gather*}
+\mathbf{B}^c_{\alpha_1}\!=\!\begin{pmatrix}0&{\color{gray}1}&0&0\\1&0&0&0\\0&0&{\color{gray}1}&0\\0&0&0&{\color{gray}1}\end{pmatrix}\!,\,
+\mathbf{B}^c_{\beta_1}\!=\!\begin{pmatrix}{\color{gray}1}&0&0&0\\0&0&{\color{gray}1}&0\\0&1&0&0\\0&0&0&{\color{gray}1}\end{pmatrix}\!,\,\\
+\mathbf{B}^c_{\alpha_2}\!=\!\begin{pmatrix}{\color{gray}1}&0&0&0\\0&{\color{gray}1}&0&0\\0&0&0&{\color{gray}1}\\0&0&1&0\end{pmatrix}\!,
+\mathbf{B}^c_{\beta_2}\!=\!\begin{pmatrix}0&0&0&1\\0&{\color{gray}1}&0&0\\0&0&{\color{gray}1}&0\\{\color{gray}1}&0&0&0\end{pmatrix}\!.
+\end{gather*}}%
+
+Matrix $\mathbf{R}$ is kept the same. \hfill $\lhd$
+%%\vspace{-5mm}
+\subsection{Encrypting the state}
+\label{sec:encstate}
+Consider the completed supervisor $S^c$ of Definition~\ref{def:Sc}. At boot, each board draws its share of the private key, $k_P$ on the plant board and $k_S$ on the supervisor board, and sends its public part, $Y_P=k_PP$ or $Y_S=k_SP$, with a proof of knowledge of the share. Both compute the joint public key $Y=Y_P+Y_S$. The supervisor board encrypts each entry of $x$ under $Y$ with independent fresh randomness:
+{\small\begin{equation}
+c[j]=\Enc_Y(x[j])=(r_jP,\;x[j]P+r_jY),
+\quad j=1,\dots,|Q_S|.
+\label{eq:initial-completed-encryption}
+\end{equation}}
+The cell associated with the initial state encrypts 1; all other cells encrypt 0. %
+Each cell is stored as two points with both coordinates, avoiding a square root when reading a point: 64~bytes per point and 128~bytes per cell on secp256r1. The plant board receives no cell of this vector, and neither board holds the full private key.
+
+\begin{example} \label{ex:S3}  Consider $S^c$ of Fig.~\ref{fig:Sc}, with initial state~1, and the elliptic curve $y^2 = x^3 + 2x + 2$ over the finite field $\mathbb{F}_{11}$, with coordinates taken modulo~11~\cite{paar2010}. This curve only illustrates the arithmetic: its group has composite order~9 and does not satisfy the prime-order assumptions of the real implementation. The curve has the point at infinity $\mathcal{O}$ and 8 finite points. The point $P=(1,4)$ has order~9 (see the Appendix), so the group is cyclic, generated by $P$, and every point can be written as $iP$ with $i\in\{1,\dots,9\}$, with $9P = \mathcal{O}$. Initially, the current state is $q_{0S}=1$, with one-hot vector $x=(1,0,0,0)^\top$, so that the bits to encrypt are $m_j=x[j]$. Let $k_S=2$ and $k_P=1$ be the shares (playing the roles of $k_1$ and $k_2$ of Section~\ref{sec:ecelgamal}, respectively), so that the private key, which no
+board holds, is $k=k_S+k_P=3$, with $Y_S=2P$, $Y_P=P$ and $Y=3P$. Let $r=( 2,\,6,\,1,\,8)$,  one entry per element of the state vector, be the fresh randomness.  The shares and random numbers are arbitrary, but such that $k_P+k_S\not\equiv 0 \pmod 9$ and $1\le r_j\le 8$.
+
+To encrypt a bit $m_j$, the supervisor board computes the points $U = r_jP$ and $V = m_jP + r_jY$ of~\eqref{eq:enc}, for $1 \le j \le |Q_S|$. For instance, $c[1] = (r_1P,\, m_1P + r_1Y) = (2P,\, P + 2\cdot 3P) = (2P, 7P)$ and $c[2] = (r_2P,\, m_2P + r_2Y) = (6P,\, 0P + 6\cdot 3P) = (6P, 18P)$; the cells $c[3] = (P, 3P)$ and $c[4] = (8P, 24P)$ follow in the same way. Hence
+\begin{equation}
+    \begin{aligned}
+    c=\Enc_Y((1,\,0,\,0,\,0)^\top) = {} &\big((2P,7P),\, (6P,18P), \\
+                             & (P,3P),\, (8P,24P)\big)^\top,
+\end{aligned}\end{equation}
+Since $9P = \mathcal{O}$, we have $18P = \mathcal{O}$ and $24P = 6P$, and the encryption simplifies to
+\begin{equation}\label{eq:c}
+\begin{aligned}
+    c=\Enc_Y((1,\,0,\,0,\,0)^\top) = {} & \big( (2P,7P),\, (6P,\mathcal{O}), \\
+                             & \, (P,3P),\, (8P,6P) \big)^\top.
+\end{aligned}
+\end{equation}
+The bits $m_j$ are hidden under the masks
+$r_jY=r_jkP=r_j(k_S+k_P)P$, which the shares remove jointly. \hfill $\lhd$
+\end{example}
+%\vspace{-5mm}
+\subsection{Deciding which events are disabled}
+\label{sec:decide}
+
+The completion does not change the control action: by Lemma~\ref{lem:art} the artificial transitions are never taken in the closed loop, and $\Gamma^c=\Gamma$. Although every state of $S^c$ has a transition for every event
+(Lemma~\ref{lem:perm}), such a transition does not authorize the event in the plant. The decision for $\tau_k$ is therefore still computed from the original matrix $\mathbf{R}$: $d[k]=1$ means that $\tau_k$ is disabled, and $d[k]=0$ means that $\tau_k$ is not disabled. Thus, for the current one-hot vector $x$ and its encrypted representation $c$,
+\begin{equation}
+d_c=\;\mathbf{R}\cdot c,\qquad d_c[k]=\bigoplusc_{j:\,(\mathbf{R})_{kj}=1}c[j].
+\label{eq:decision-original-policy}
+\end{equation}
+
+For each decision to be transmitted, the supervisor board adds a fresh encryption of zero to the corresponding sum, as described in Section~\ref{sec:hide}. Let $(U,V)$ be the resulting ciphertext. The supervisor board computes $D=(N-k_S)U$ and sends $d_c^D=(U,V,D)$ to the plant board, which completes the zero test with its share:
+{\small
+\begin{equation}
+\ZT\big(U,V,D\big)=
+\begin{cases}
+0,&V+D+(N-k_P)U=\mathcal{O},\\
+1,&\text{otherwise}.
+\end{cases}
+\label{eq:zt2}
+\end{equation}}
+
+The decision drives the actuators and needs to be revealed, but it is the only value ever decrypted, and only the plant board, which applies it, learns it.
+
+\begin{example}\label{ex:S5}
+Consider the initial state encrypted vector $c$ of Example~\ref{ex:S3}, the  decision matrix is given by
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+{\small
+\begin{equation}\label{eq:RencY}
+\begin{aligned}
+d_c&=\mathbf{R}\cdot c=
+\begin{pmatrix}0&0&1&1\\1&1&0&0\\0&0&0&0\\0&0&0&0\end{pmatrix}\cdot
+\begin{pmatrix}(2P,7P)\\(6P,\mathcal{O})\\(P,3P)\\(8P,6P)\end{pmatrix}\\
+&=\begin{pmatrix}
+c[3]\oplusc c[4]\\c[1]\oplusc c[2]\\
+(\mathcal{O},\mathcal{O})\\(\mathcal{O},\mathcal{O})
+\end{pmatrix}
+=\begin{pmatrix}(9P,9P)\\(8P,7P)\\
+(\mathcal{O},\mathcal{O})\\(\mathcal{O},\mathcal{O})\end{pmatrix}.
+\end{aligned}
+\end{equation}}}
+The entries correspond, in order, to $\alpha_1$, $\alpha_2$, $\beta_1$ and
+$\beta_2$. The triples before rerandomization are shown below. The transmitted triples are given in Example~\ref{ex:S6}.
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+{\small
+\begin{equation}\label{eq:RencY2}
+\begin{aligned}
+d_c^D&=\begin{pmatrix}(\mathcal{O},\mathcal{O},\mathcal{O})\\(8P,7P,2P)\\
+(\mathcal{O},\mathcal{O},\mathcal{O})\\(\mathcal{O},\mathcal{O},\mathcal{O})\end{pmatrix}.
+\end{aligned}
+\end{equation}}}
+Leaving aside the fresh masks added before transmission, the first sum has $U=V=9P=\mathcal{O}$, so its partial decryption and zero test both give $\mathcal{O}$ and its decision is 0. For the second sum, with $k_S=2$ and $k_P=1$, the supervisor board computes $D[2]=(N-k_S)U=(9-2)8P=56P=2P$. The zero-test applied in the plant board obtains
+\begin{equation}
+7P+2P+(9-1)8P=73P=P\neq\mathcal{O}.
+\end{equation}
+because $73\equiv 1\pmod{9}$. Its decision is therefore 1. The two uncontrollable rows are constant zero and may be omitted (see Section \ref{sec:opt}). The decision vector is
+$d=(0,1,0,0)^\top$, as in~\eqref{eq:Rx}: $\alpha_2$ remains disabled in state~1. \hfill $\lhd$
+\end{example}
+
+\begin{remark}\label{rem:r1pr2}
+Adding ciphertexts adds their messages and masks. In~\eqref{eq:RencY},
+$c[3]\boxplus c[4]=(\mathcal{O},\mathcal{O})$ because $r_3+r_4=9$, an artifact of the small group order.  A decision sum may therefore equal $(\mathcal{O},\mathcal{O})$ even though no state cell has that value. The fresh masks of Section~\ref{sec:hide} rerandomize the transmitted sums; eliminating zero rows in the transition matrices does not replace this protection of the decisions.%
+\end{remark}
+%\vspace{-5mm}
+\subsection{Updating the state}
+\label{sec:update}
+When an event $\sigma$ occurs in the plant, the plant board sends it to the supervisor board. The supervisor board uses the matrices $\mathbf{B}^c_\sigma$ of Section~\ref{sec:tables}.
+\begin{equation}
+c'=\mathbf{B}^c_\sigma c,\qquad
+\label{eq:permutation-state-update}
+\end{equation}
+Exactly one ciphertext is assigned to each destination, and each input ciphertext is used exactly once.
+
+\begin{example}\label{ex:S4}
+For the initial vector of Example~\ref{ex:S3}, the next state given that  $\alpha_1$ has occurred is calculated by:
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+{\small \begin{equation}\label{eq:Bc}
+c'={\mathbf{B}}^c_{\alpha_1}\cdot c=\begin{pmatrix}
+0&\textcolor{gray}{1}&0&0\\1&0&0&0\\
+0&0&\textcolor{gray}{1}&0\\0&0&0&\textcolor{gray}{1}
+\end{pmatrix}\cdot
+\begin{pmatrix}(2P,7P)\\(6P,\mathcal{O})\\(P,3P)\\(8P,6P)\end{pmatrix}=\begin{pmatrix}(6P,\mathcal{O})\\(2P,7P)\\(P,3P)\\(8P,6P)\end{pmatrix}\\
+\end{equation}}}
+For instance, the entry of row 2 is the original transition from state 1, and the other cells of $c'$ are the result of the artificial transitions added in $S^c$ and decrypt to 0. The resulting vector therefore encrypts $(0,1,0,0)^\top$, without any ciphertext being generated or added. \hfill $\lhd$
+% For the sake of completeness, we illustrate one more run of the execution. Given $c'=((6P,\mathcal{O}),(2P,7P),(P,3P),(8P,6P))^\top$, consider that $\beta_1$ has occurred in the plant.
+% {\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+% {\small\begin{equation}\label{eq:Bcl}
+% c''={\mathbf{B}}^c_{\beta_1}\cdot c'=\begin{pmatrix}{\color{gray}1}&0&0&0\\0&0&{\color{gray}1}&0\\0&1&0&0\\0&0&0&{\color{gray}1}\end{pmatrix}\cdot
+% \begin{pmatrix}(6P,\mathcal{O})\\(2P,7P)\\(P,3P)\\(8P,6P)\end{pmatrix}=\begin{pmatrix}(6P,\mathcal{O})\\(P,3P)\\(2P,7P)\\(8P,6P)\end{pmatrix}\\
+% \end{equation}}}
+% Then, the next state is $c''$, which is also a permutation of the cells of $c'$. The decisions in state~3 are calculated as $d_c=\mathbf{R}\cdot c''$:
+% {\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+% {\small\begin{equation}\label{eq:RencY3}
+% d_c=
+% \begin{pmatrix}0&0&1&1\\1&1&0&0\\0&0&0&0\\0&0&0&0\end{pmatrix}\cdot
+% \begin{pmatrix}(6P,\mathcal{O})\\(P,3P)\\(2P,7P)\\(8P,6P)\end{pmatrix}=\begin{pmatrix}(10P,13P)\\(7P,3P)\\
+% (\mathcal{O},\mathcal{O})\\(\mathcal{O},\mathcal{O})\end{pmatrix}\\
+% \end{equation}}} The intermediate triples before rerandomization are
+% {\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+% {\small\begin{equation}
+% d_c^D=\begin{pmatrix}(P,4P,7P)\\(7P,3P,4P)\\
+% (\mathcal{O},\mathcal{O},{\mathcal O})\\(\mathcal{O},\mathcal{O},{\mathcal O})\end{pmatrix},
+% \end{equation}}}
+% where {\small$D[1] = 7U=7P$}; {\small$D[2] = 7U=49P=4P$} and {\small$D[3] = D[4]={\mathcal O}$}. \LA{Only the two controllable rows are transmitted. If the supervisor uses fresh zero encryptions with scalars \(4\) and \(3\), the transmitted triples are \((5P,7P,8P)\) and \((P,3P,7P)\), respectively. The plant obtains decisions \(1\) and \(0\) through the zero test. The masks are applied to the decision sums, and the state vector retains its existing ciphertexts.} \hfill $\lhd$
+\end{example}
+
+Proposition \ref{prop:sc} shows that the closed loop behavior achieved while using $S^c$ is the same as if the original $S$ is used.
+\begin{proposition}\label{prop:sc}
+Under Definition~\ref{def:production_system} and Assumption~\ref{ass:spec}, let $S$ be the monolithic supervisor of Section~\ref{sec:prelim} and $S^c$ its completion (Definition~\ref{def:Sc}). Then
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+\begin{equation} \begin{aligned}
+{\cal L}(S\|G)&={\cal L}(S^c\|G)\\
+    \mathcal{L}_m(S\|G)&=\mathcal{L}_m(S^c\|G)
+\end{aligned}
+\end{equation}}
+\end{proposition}
+\textit{Proof:} Since $\mathcal{L}_m(S)=\mathrm{Sup}\,\mathcal{C}(K,G)\subseteq\mathcal{L}_m(G)$,
+we have $\mathcal{L}(S\|G)=\mathcal{L}(S)$ and $\mathcal{L}_m(S\|G)=\mathcal{L}_m(S)$.
+
+($\supseteq$) Let $s\in\mathcal{L}(S^c\|G)$. By Lemma~\ref{lem:art}, $s\in\mathcal{L}(S)$ and $S^c$ and $S$ reach the same state $q=\delta_S(q_{0S},s)$ after $s$. If $s\in\mathcal{L}_m(S^c\|G)$, then $q\in Q^c_{mS}=Q_{mS}$, hence $s\in\mathcal{L}_m(S)$.
+
+($\subseteq$) We show $s\in\mathcal{L}(S)\Rightarrow s\in\mathcal{L}(S^c\|G)$ by
+induction on $|s|$; the case $s=\varepsilon$ is trivial. Let
+$s\sigma\in\mathcal{L}(S)$ and $q=\delta_S(q_{0S},s)$. By the induction hypothesis,
+$s\in\mathcal{L}(S^c\|G)$ and $\delta^c_S(q_{0S},s)=q$. As $\sigma$ is defined at
+$q$ in $S$, we have $\delta^c_S(q,\sigma)=\delta_S(q,\sigma)$, and
+$\sigma\notin\Gamma(q)$ because $\Gamma(q)$ contains only events that $S$ does not
+define. Moreover $s\sigma\in\mathcal{L}(S)\subseteq\mathcal{L}(G)$. Hence $s\sigma\in\mathcal{L}(S^c\|G)$. For any $w\in\mathcal{L}_m(S)$, including $w=\varepsilon$ if it is marked, the completed supervisor reaches the same marked state as $S$. The plant also reaches a marked state because $\mathcal{L}_m(S)\subseteq\mathcal{L}_m(G)$. Thus $w\in\mathcal{L}_m(S^c\|G)$.\hfill $\blacksquare$
+%\vspace{-5mm}
+\subsection{Hiding the logic of the supervisor from the plant}
+\label{sec:hide}
+
+The plant board learns the decisions, which it applies, but it should not learn how the supervisor computes them. It does not receive the cells of the state, only one row $(U,V,D)$ per entry of $d_c^D$ that the supervisor board computes. The cells of the state only change places, so the same cells always give the same sum. If the sums were sent as they are, the plant board would see the same values again and again, and could compare them. In Example~\ref{ex:S5}, for instance, the sum of $\alpha_1$ is $(\mathcal{O},\mathcal{O})$, which is clearly an encryption of zero, and the sums are the same before and after $\alpha_1$. The supervisor board therefore adds to every sum its own fresh encryption of zero, $d^\circ$, which changes neither the bit nor the zero test, before it computes $D$; each encryption of zero is used once and then erased. The sums then look different at every step, and the plant board learns from each row only its decision.
+
+\begin{example}\label{ex:S6} Using the initial-state decision sums of Example~\ref{ex:S5}, with $Y=3P$, let $r'=(2,\,4)$ be the fresh random numbers of the encryptions of zero of the sums of $\alpha_1$ and $\alpha_2$, the rows of $\beta_1$ and $\beta_2$ being left out (Section~\ref{sec:opt}). Each encryption of zero is $(r'_iP,\,0P+r'_iY)$:
+{\small\begin{align}
+    d^\circ[1]=\Enc_Y(0)&=(2P,\,2\cdot 3P)=(2P,6P),\nonumber\\
+    d^\circ[2]=\Enc_Y(0)&=(4P,\,4\cdot 3P)=(4P,12P)=(4P,3P),\nonumber
+\end{align}}
+These masks are added only to the decision sums, not to the permuted state vector. The ciphertext components of the rows sent to the plant board are
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+{\small \begin{equation}\label{eq:dcz}
+\begin{aligned}
+d_c[1]\oplusc d^\circ[1]&=(\mathcal{O},\mathcal{O})\oplusc(2P,6P)=(2P,6P),\\
+d_c[2]\oplusc d^\circ[2]&=(8P,7P)\oplusc(4P,3P)=(12P,10P)=(3P,P),
+\end{aligned}
+\end{equation}}}
+with $D[1]=(9-2)\cdot 2P=14P=5P$ and $D[2]=(9-2)\cdot 3P=21P=3P$, namely, the supervisor sends $(U,V,D)$ to the plant board:
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+{\small \begin{equation}\label{eq:dcD}
+d_c^D=\begin{pmatrix} (U_1,V_1,D[1])\\(U_2,V_2,D[2])\end{pmatrix}=\begin{pmatrix} (2P,6P,5P)\\(3P,P,3P)
+\end{pmatrix}.
+\end{equation}}}
+which completes the zero test \eqref{eq:zt2} with its share $k_P=1$:
+\begin{itemize}
+    \item {\small $V_1+D[1]+(N-k_P)U_1=6P+5P+(9-1)\cdot 2P=27P=\mathcal{O}$;}
+    \item {\small $V_2+D[2]+(N-k_P)U_2=P+3P+(9-1)\cdot 3P=28P=P$.}
+\end{itemize}
+and obtains the decisions 0 and 1 of Example~\ref{ex:S5}, from sums that no longer equal $c[3]\oplusc c[4]$ and $c[1]\oplusc c[2]$.\hfill $\lhd$
+\end{example}
+\section{Implementation aspects}\label{sec:impl}
+Before discussing details on the implementation, Section \ref{sec:loop} discusses the mechanics interconnecting closed loop supervisory control theory with the implementation.
+%\vspace{-5mm}
+\subsection{The step in the closed loop}
+\label{sec:loop}
+
+A supervisor of SCT reacts to events as they occur, whereas its implementation runs in steps, and the problems that this raises on programmable logic controllers~\cite{fabian1998,basile2007} also arise here. The event loop runs on the plant board, which observes the events and sends each one to the supervisor board. It processes the events one at a time, in the order in which they occur: an uncontrollable event can occur during a step and its notification is queued for processing, and a controllable event is fired only after the decisions of the current state are known and while no uncontrollable event waits, so that the decisions in force are always those of the state reached. Which enabled controllable event to fire, when there are several, is left to the plant or to an additional layer of control that aims to maximize performance \cite{sarsur2026task,alves2021planning}, for instance, as in any implementation of SCT; in the experiments, the plant board follows a fixed admissible trace, so that no event occurs during a step. The encryptions of zero that the steps need are drawn at boot (Section~\ref{sec:opt}), so that nothing is prepared between two events.
+
+By Lemma~\ref{lem:art}, the encrypted state follows only the events of $\mathcal{L}(S^c\|G)$: if the plant executes an event outside the model $G$, or a disabled event, an artificial transition may be taken and the encrypted state no longer tracks the plant, as in any implementation of SCT.
+\subsection{Avoiding unnecessary computations}
+\label{sec:opt}
+Homomorphic encryption is, in general, computationally heavy, mainly because of the multiplications it requires. In EC-ElGamal, encrypting a bit or drawing an encryption of zero takes two scalar multiplications, and a zero test one; on a microcontroller without an elliptic-curve unit, at 128-bit security, a scalar multiplication takes about a tenth of a second (Section~\ref{sec:results}), so that a step that multiplied or encrypted every cell of the state would take a fraction of a second per state. To make the method practical on real systems, with reasonable times, the following strategies are implemented; Algorithm~\ref{alg:step} shows how they are combined in a step, pointing out which of the simplifications each step represents.
+
+\paragraph{Avoid multiplications} The matrices
+$\mathbf{B}^c_\sigma$ have exactly one 1 per row and column (Lemmas~\ref{lem:inj} and~\ref{lem:perm}). Thus every row of $\mathbf{B}^c_\sigma \cdot c$ results in one of the existing ciphertexts,
+with no multiplication or homomorphic addition. In Example~\ref{ex:S4}, $c'=(c[2],\, c[1],\,c[3],\,c[4])^\top$ \eqref{eq:Bc} and $c''=(c'[1],\,c'[3],\,c'[2],\,c'[4])^\top$. At the end, ciphertexts are moved between positions in the state vector rather than added or multiplied.
+
+\paragraph{Rows representing the uncontrollable events can be eliminated in matrix $\mathbf{R}$}\label{p:R}
+Since $\Gamma^c(q)\subseteq \Sigma_c$, uncontrollable events are never disabled, so their decisions need not be computed. Let $\mathbf{R}_{ctr}$ contain only the controllable rows of  $\mathbf{R}$. For the initial vector of Example~\ref{ex:S5}, the decision vector~\eqref{eq:RencY} becomes
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+\begin{equation}\label{eq:RencYr}
+ \begin{aligned}
+    d_c=\mathbf{R}_{ctr} \cdot c= &\begin{pmatrix}0&0&1&1\\1&1&0&0\end{pmatrix}\cdot
+\begin{pmatrix}(2P,7P)\\(6P,\mathcal{O})\\(P,3P)\\(8P,6P)\end{pmatrix}.
+\end{aligned}\end{equation}
+
+\paragraph{Encryptions of zero are drawn at boot}\label{p:ez} The encryption of zero of each sum (Section~\ref{sec:hide}) costs two scalar multiplications, more than the rest of its row. %
+Right after the initial state, the supervisor board draws those of every step of the run, one per controllable row of $\mathbf{R}_{ctr}$ and per step, and keeps them in RAM; each is used for one sum and then erased (none is ever used twice). The decisions of the initial state are sent before the first event. Their encryptions of zero are drawn at boot and used at once, so they are not part of this stock.
+A plant that runs indefinitely would refill this stock between events. The plant board draws none.
+
+\paragraph{The two boards work at the same time} The vector $d_c^D$ is not sent at once. The supervisor board sends one row per frame, as soon as it computes it, and the plant board zero-tests each row while the supervisor board computes the next.
+\begin{algorithm}[!ht]
+\caption{One step, after $\sigma$ occurs}
+\label{alg:step}
+\DontPrintSemicolon
+\textbf{Supervisor board, at boot, for each step $t$ of the run: \hfill\hfill (c and d)}\;
+\ForEach{controllable row $\tau$ of $\mathbf{R}_{ctr}$}{$d^\circ_{t,\tau}\leftarrow\Enc_Y(0)$\;}
+\textbf{Plant board:} $\sigma$ executed in the plant; send it encrypted under $K_t$ (details in Section~\ref{sec:sending}), move on to $K_{t+1}$\;
+\textbf{Supervisor board:} decrypt $\sigma$ with $K_t$, move on to $K_{t+1}$ (details in Section \ref{sec:sending})\;
+\ForEach{row of c, find the row of c', using $\mathbf{B}^c_\sigma$ }{
+$c'[i]=c[j]$ \hfill\hfill\hfill \textbf{(a)}\;
+}
+erase $\sigma$ and $c$; $c\leftarrow c'$\;
+\ForEach{controllable row $\tau$ of $\mathbf{R}_{ctr}$ }{
+  $(U,V)\leftarrow\big(\bigoplusc_{q:\,(\mathbf{R})_{\tau q}=1}c[q]\big)\oplusc d^\circ_{t,\tau}$;\quad $D\leftarrow(N-k_S)\,U$\;
+  send $(U,V,D)$ to the plant board; erase $d^\circ_{t,\tau}$;\hfill \textbf{(b and d)}
+}
+\textbf{Plant board}, as each row of $d_c^D$ arrives: \; $d\leftarrow\ZT\big(U,V,D\big)$ with $k_P$ \hfill \hfill\textbf{(d)}\;
+\textbf{Supervisor board:} sign $h_t$ (Section~\ref{sec:audit})\;
+\textbf{Plant board, before the next event:} check the signed $h_t$\;
+\end{algorithm}
+%\vspace{-5mm}
+\subsection{Lower level implementation aspects}
+\subsubsection{Sending the event}\label{sec:sending}
+The event is hidden on the network with a symmetric stream cipher: at step $t$, its frame carries the index of $\sigma$ XOR the first two bytes of $\mathrm{HMAC\text{-}SHA256}(K_t,\text{``event''})$~\cite{rfc2104}, and both boards then replace $K_t$ with $K_{t+1}=\mathrm{HMAC\text{-}SHA256}(K_t,\text{``next''})$. This key evolution protects earlier keys after a supervisor-board read if the ephemeral secret and earlier keys have been erased. The plant board retains $k_P$ and can reconstruct the initial event key from the recorded setup. $K_1$ is derived at boot from the point $e_SY_P=k_PE_S$, where $e_S$ is an ephemeral key of the supervisor board, erased right after; it is not derived from $k_S$, which stays in memory and would let whoever read it decrypt every recorded event.
+
+\subsubsection{Auditing the supervisor}\label{sec:audit}
+The plant board cannot check the sums without $\mathbf{R}_{ctr}$, so the supervisor board is made accountable instead. At boot, it draws a secret seed, from which all its randomness is derived with HMAC-SHA256 ($k_S$, $e_S$, the initial state and the encryptions of zero), and sends a signed commitment $C=\mathrm{SHA\text{-}256}(\text{seed}\,\|\,\text{tables})$; it hands the seed to the auditor and erases it once the initial state is encrypted. After each step, it signs $h_t=\mathrm{SHA\text{-}256}(h_{t-1}\,\|\,t\,\|\,\tilde\sigma_t\,\|\,d_c^D)$, where $\tilde\sigma_t$ is the encrypted event, and the plant board checks the signature before the next event. An auditor who records the network can then, with the seed, redo every step for which the audit evidence is available. The auditor checks the opening of the commitment and compares the recomputed outputs with the signed records from the same session. A verified mismatch establishes a discrepancy in the signed outputs. Missing evidence leaves the affected steps inconclusive when the available records do not suffice to check them. Internal deviations, such as retaining data scheduled for erasure, are outside the scope of this audit. The auditor is inside the trust boundary for the state and event history. Given the committed tables, the seed, and sufficient records of the run, the auditor can replay the events from the initial state and reconstruct the supervisor state at each recorded step. Exposure of this material may therefore disclose the event history and the reconstructed states. Since the audit runs after the fact, the seed and the recording can be stored securely and handed to the auditor, in a controlled environment, only when the decisions of a run must be validated.
+%\vspace{-4mm}
+\section{Experimental Results}
+\label{sec:results}
+
+\begin{figure}[!t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[font=\small, >={Stealth[length=4pt]},
+  rob/.style={draw, circle, minimum size=1.1cm, inner sep=0pt},
+  ch/.style={draw, rectangle, minimum width=0.9cm, minimum height=0.5cm, fill=gray!15},
+  buf/.style={draw, rectangle, minimum width=0.45cm, minimum height=0.45cm},
+  ev/.style={font=\footnotesize, inner sep=1.5pt}]
+\node[draw, rectangle, minimum width=0.7cm, minimum height=1.1cm, align=center] (L) at (-1.9,0) {In\\Out};
+\foreach \i/\x in {1/0, 2/2.8, 3/5.6} {
+  \node[rob] (R\i) at (\x,0) {$R_{\i}$};
+  \node[ch] (C\i) at (\x,1.5) {$C_{\i}$};
+  \node[ev, right=2pt of C\i] {\i7, \i8};
+  \draw[->] ([xshift=-1.5mm]R\i.north) -- node[ev, left] {\i2} ([xshift=-1.5mm]C\i.south);
+  \draw[->] ([xshift=1.5mm]C\i.south) -- node[ev, right] {\i5} ([xshift=1.5mm]R\i.north);
+}
+\foreach \i/\j/\x in {1/2/1.4, 2/3/4.2} {
+  \node[buf] (B\i) at (\x,0) {};
+  \node[ev, below=2pt of B\i] {$B_{\i\j}$};
+  \draw[->] (R\i.15) -- node[ev, above] {\i6} ([yshift=1.4mm]B\i.west);
+  \draw[->] ([yshift=-1.4mm]B\i.west) -- node[ev, below] {\i3} (R\i.-15);
+  \draw[->] ([yshift=1.4mm]B\i.east) -- node[ev, above] {\j1} (R\j.165);
+  \draw[->] (R\j.195) -- node[ev, below] {\j4} ([yshift=-1.4mm]B\i.east);
+}
+\draw[->] ([yshift=1.4mm]L.east) -- node[ev, above] {11} (R1.165);
+\draw[->] (R1.195) -- node[ev, below] {14} ([yshift=-1.4mm]L.east);
+\end{tikzpicture}}
+\caption{Linear cluster tool with three clusters: robots $R_l$, processing chambers
+$C_l$, the one-place buffers $B_{12}$ and $B_{23}$, and the load lock. Event $lk$
+belongs to cluster $l$; odd ones are controllable, even ones uncontrollable. The two-cluster tool is made of the first two clusters, without $B_{23}$, events 23 and 26.}
+\label{fig:cluster}%
+\end{figure}
+
+\begin{table*}[!t]
+\caption{Size of the problem and time per step ($\text{ms}$), against~\cite{goncalves2026sii}. Matrix dimensions are given for each $\mathbf{B}^c_\sigma$ and for $\mathbf{R}_{ctr}$; the initial state encryption time, Enc$_Y(q_0^S)$, is in seconds, and the time per event ($\text{s}$) includes the signed record.}
+\label{tab:single}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrccc|crcccc@{}}
+\toprule
+&\multicolumn{4}{c|}{Size of the problem}&\multicolumn{6}{c}{Time per step}\\
+Supervisor & States & Each
+ $\mathbf{B}^c_{\sigma}$ & $\mathbf{R}_{ctr}$ & $\Enc_Y(q_{0S})$ (s) & Steps & Mean (ms) & SD (ms) & Min (ms) & Max (ms) & Per event (s) \\
+\midrule
+Small factory~\cite{goncalves2026sii}, one ESP32 & 6 & --& --& -- & -- & 2,600.0 & -- & -- & -- & -- \\
+Two-cluster tool, two ESP32-S3 & 45& $45\times 45$& $7\times 45$ & 10.3 & 28 & 1,119.3 & 38.4 & 1,077.8 & 1,205.3 & 1.36 \\
+Three-cluster tool, two ESP32-S3 & 419 &$419\times 419$ &$11\times 419$ & 95.6 & 44 & 2,013.1 & 58.4 & 1,948.3 & 2,166.0 & 2.25\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[x=14cm, y=0.6cm, font=\footnotesize]
+\node[anchor=east] at (-0.01,1.5) {Plant board};
+\node[anchor=east] at (-0.01,0.5) {Supervisor board};
+\draw[->] (0,1.1) -- (0.0301,0.9);
+\draw[dashed] (0,1.5) -- (0.1943,1.5);
+\node[above] at (0.0972,1.5) {wait};
+\foreach \i in {0,...,6} {\draw[fill=orange!30] ({0.1943+0.1335*\i},1.1) rectangle ({0.3186+0.1335*\i},1.9);}
+\node[above] at (0.657,1.9) {zero tests, one per row as it arrives};
+\draw[fill=green!25] (0.0301,0.1) rectangle (0.0307,0.9);
+\foreach \i in {0,...,6} {\draw[fill=orange!12] ({0.0307+0.1335*\i},0.1) rectangle ({0.1642+0.1335*\i},0.9);}
+\draw[->] (0.1642,0.9) -- (0.1943,1.1);
+\node[below] at (0.498,0.1) {rows: sum, $\Enc_Y(0)$ and $D$, one per frame};
+\draw[->] (0,-1.4) -- (1.15,-1.4) node[right] {time (s)};
+\foreach \t in {0,0.25,0.5,0.75,1} {\draw (\t,-1.3) -- (\t,-1.5) node[below] {$\t$};}
+\end{tikzpicture}}
+\caption{A step of the two-cluster tool on secp256r1, to scale, from the measured means of its run of Table~\ref{tab:single}. The supervisor board moves the cells in 0.6\,ms, too short to show, and makes each of the 7 rows in 133.5\,ms; the plant board waits 0.25\,s in all and tests each row, in 124.3\,ms, as it arrives, while the supervisor board makes the next. The 60\,ms left, the frames on the network, are drawn as half before and half after the work of the supervisor board.}
+\label{fig:pipeline}%
+\end{figure*}
+
+The experiments run on two ESP32-S3 boards at 240\,MHz, each with 16\,MB of flash and 8\,MB of PSRAM, with the Arduino-ESP32 core 3.3.12 and its bundled mbedTLS library; the ESP32-S3 accelerates big-number arithmetic but has no elliptic-curve unit. The boards communicate over Wi-Fi by UDP multicast in frames of 1400 bytes, each authenticated with the identity key of its board or with HMAC-SHA256~\cite{rfc2104} under a session key, and a lost frame is requested again. Every scalar multiplication by a share uses scalar blinding~\cite{coron1999} against timing and power analysis \footnote{The code will be made available upon acceptance.}%The code is available on https://github.com/lacsed/PHE-SCT}.%
+
+The benchmark is the linear cluster tool of Fig.~\ref{fig:cluster}, from~\cite{WareSu2017}. It is a line of clusters, each with a robot $R_l$ and a processing chamber; neighboring clusters exchange wafers through a one-place buffer, and every wafer goes from the load lock through all the chambers and back. The plant is a production system in the sense of Definition~\ref{def:production_system}: each robot and each chamber is a subsystem $\hat G_i$ with its own alphabet, and every event labels a single transition of its subsystem. Each one-place buffer is modeled as a specification $E_j$ in which every event labels at most one transition (Assumption~\ref{ass:spec}). With two clusters ($l\in\{1,2\}$), the monolithic supervisor has 45 states, 14 events, of which 7 are controllable, and 74 transitions; with three clusters ($l\in\{1,2,3\}$), it has 419 states, 22 events, of which 11 are controllable, and 972 transitions. Both are the monolithic supervisors, obtained from $G\|E$ without state reduction, and we verified the conditions above and the injectivity of $\delta_S(\cdot,\sigma)$ (Lemma~\ref{lem:inj}) on both. In the experiments, the plant board replays a fixed admissible trace of 28 events (two clusters) or 44 events (three clusters), in which two wafers cross the tool, and the supervisor decides after each event.
+
+Table~\ref{tab:single} reports the size of the matrices, the initial state encryption time and the time per step, from the event to the decisions: its mean, standard deviation and range over the steps of a run; every decision of every run matched the unencrypted supervisor. A step takes  1.12 \,s with two clusters and 2.01 \,s with three, against 2.6\,s for the six-state small factory of ~\cite{goncalves2026sii}, which computed the next state and the decisions by homomorphic matrix--vector products on a single board, with the whole private key. The step is the time of the rows of the supervisor board, 133.5 \,ms each with two clusters and  162.5 \,ms with three, whose rows add more cells, plus the last zero test and the network: the plant board tests each row, in 124\,ms, while the supervisor board makes the next (Fig.~\ref{fig:pipeline}), and waits for the rows 0.25 \,s in all with two clusters and 0.65 \,s with three. Moving the cells takes the supervisor board 0.6\,ms with two clusters and  5.2 \,ms with three. %
+
+The supervisor board draws the encryptions of zero of the whole run at boot, 196 with two clusters and 484 with three, at 228\,ms each: 44.7 and 110.2\,s, after the 10.3 and 95.6\,s of the initial state; nothing is prepared between two events, and the plant board draws none. From the first event to the end of the run, the plant board measured 38.1\,s for the 28 events of the two-cluster tool, 1.36\,s per event, and 99.2\,s for the 44 of the three-cluster tool, 2.25\,s per event: the step and its signed record, which the plant board checks before the next event. 
+
+The supervisor board signs every step, and the plant board checks the signature, between events, outside the time of the step (Section~\ref{sec:audit}). To audit the boards, a laptop on their network recorded a run of the three-cluster tool, 1,065 frames, without missing any. With the seed of that run, the auditor opened the commitment of the supervisor board and redid the 45 steps, the boot included, without finding a deviation. The auditor was also tested on a computer, with simulated boards: it found no deviation in runs where 20\,\% of the frames were lost, nor in a recording missing the frame of an event, and it pointed out the exact step and row in which a supervisor board, modified to add an encryption of one to a decision, deviated.
+
+Each operation has a fixed cost on secp256r1: a zero test takes 124\,ms and an encryption of zero 228\,ms with both supervisors, and a row of the supervisor board, one scalar multiplication for $D$ and the additions of its cells, 133.5\,ms with two clusters and 162.5\,ms with three. By Section~\ref{sec:opt}, the time of a step thus grows with the number of rows and with the cells of their sums,
+and the boot with the number of states and with the number of rows times the number of steps. Unencrypted, the same supervisors take about 1 to 2 \textmu s per step. %
+%\vspace{-5mm}
+\section{Security and Limitations}
+\label{sec:security}
+
+This section informally states what each observer learns, under the threat model of Section~\ref{sec:problem} and the assumptions that both boards follow the protocol and that the attacker is passive; active deviations are discussed in Section~\ref{sec:threat}. It is not a formal security proof, which is outside the scope of this work. Each board holds one share of the private key, $k_S$ or $k_P$, and every cell of the state and every row is an EC-ElGamal ciphertext under $Y=(k_S+k_P)P$, which cannot be decrypted without both shares. 
+An eavesdropper on the network learns when the steps happen, but neither the events nor the decisions; the plant board learns the events and decisions it applies, and only what these reveal about the state and the logic. Table~\ref{tab:leakage} summarizes what each observer and read access reveals.
+
+
+\begin{table}[!t]
+\centering
+\caption{Information leakage based on attacker observations. After a single supervisor-board read, the tables and the observed step count can identify the current state exactly if all compatible executions end in the same state.}
+\label{tab:leakage}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\hline
+\rule{0pt}{2ex}
+\textbf{Observer / } & &  &  & \\
+\textbf{Read Access} & \textbf{State} & \textbf{Events} & \textbf{Decisions} & \textbf{Logic} \\
+\hline
+\rule{0pt}{2ex}Network  & No & Metadata & No & Timing \\
+eavesdropper &&&& \\
+Supervisor board  & May be inferred & Later ones & No & Complete \\
+(single read)& &  & & \\
+ Supervisor board & Linked & Inferred & Linked & Complete \\
+(multiple reads) &&&&\\
+Supervisor board  & All & All & All & Complete \\
+(continuous read) &&&& \\
+Plant board  & Partial & Current & Current & Partial \\
+(single read) &&&&\\
+Plant board  & Partial & All & All & Partial \\
+(continuous read)&&&&\\
+Both boards & All & All & All & Complete \\
+ compromised &&&&\\\hline
+\end{tabular}}
+\end{table}
+
+In Table~\ref{tab:leakage}, \emph{partial} is what can be inferred from the decisions and the events; \emph{current}, what is in force at the moment of the read; \emph{later ones}, the events after the read; and \emph{linked}, that two reads can be related through $\mathbf{B}^c_\sigma$, so that the state is tracked if one of the reads is at boot.
+%\vspace{-5.5mm}
+\subsection{Informational Privacy}\label{sec:informatpriv}
+\subsubsection{Plant board} At each step, the plant board receives one row $(U,V,D)$ per controllable event. The encryption of zero $d^\circ=(bP,bY)$ added to the sum makes $U=U_\Sigma+bP$, where $(U_\Sigma,V_\Sigma)$ is the sum of the cells of the row and $b$ is drawn anew for every row from a key that the plant board does not have, so that $U$ is a fresh random point, unrelated to the cells, to the other rows and to the other steps. The rest of the row follows from $U$ and the decision $d$: $D=(N-k_S)U$ and, by~\eqref{eq:zt2}, $V=dP-D-(N-k_P)U$. A row therefore carries nothing but its decision: the plant board learns the decisions. From the decisions and the events, which it observes, it may infer part of the logic and of the state, as would any device that sees the actuators.
+
+\subsubsection{Network} An eavesdropper sees the same rows without $k_P$. The observer sees the partial decryption \(D\) together with \((U,V)\). If \(U=rP\) for a transmitted decision with fresh combined randomness \(r\), then \(V+D=dP+rY_P\). The pair \((U,V+D)\) is an EC-ElGamal ciphertext under the plant public key \(Y_P\). Decision confidentiality against this passive observer relies on the DDH assumption and the secrecy of \(k_P\). The event travels encrypted under $K_t$, derived from $e_SY_P=k_PE_S$, which takes $e_S$ or $k_P$, and $h_t$ is computed over the encrypted event. The network thus learns when the steps happen, but neither the events nor the decisions.
+
+\subsubsection{One read of the supervisor board} Between two steps, its memory holds the tables, $k_S$, the cells of $c$, the next event key $K_{t+1}$, and the encryptions of zero of the remaining steps; the seed, $e_S$, the random numbers of the cells, the earlier keys and the last event have been erased. Without $k_P$, no cell can be decrypted. The tables and visible step count may nevertheless determine the state and the event history, as in the four-state cycle of Fig.~\ref{fig:S}. The earlier keys cannot be
+recomputed from $K_{t+1}$, so the recorded events stay hidden, whereas later ones can be decrypted with $K_{t+1}$. The logic, stored in plaintext, is revealed.
+
+\subsubsection{Several reads of the supervisor board} The cells only move, so two reads give two arrangements of the same ciphertexts. The reader can match the cells across the two arrangements and infer the composed permutation. Several event sequences can yield the same composition. If one of the reads takes place right after boot, the active cell is known from $q_{0S}$ and the tables, and the reader can track the state. Re-randomizing every cell between events would prevent this, at the cost of one encryption of zero per state at every event.
+
+\emph{Continuous read of the supervisor board.} The supervisor board knows the tables and $q_{0S}$, and it decrypts every event with $K_t$, so a reader who observes it continuously can follow the state in the clear, without decrypting any cell. The protection of the state therefore concerns a read between steps after the specified erasures.
+\subsubsection{Plant board read and both boards} The plant board holds $k_P$ and already sees the events and the decisions, so reading it reveals its own view, at every step if the read is continuous. Reading both boards gives both shares, and with them every cell.
+%\vspace{-5mm}
+\subsection{Threat Model and Practical Limitations}\label{sec:threat} The method covers the monolithic supervisors of production systems that satisfy Definition~\ref{def:production_system} and Assumption~\ref{ass:spec}. Each event labels exactly one transition in its plant subsystem and at most one in each specification component whose alphabet contains it. The same event can label several transitions in the monolithic supervisor because the other components can occupy different states. For reduced supervisors or models outside these componentwise assumptions, eventwise injectivity must be checked separately. An injective partial transition map still admits a permutation completion, although the construction by reverse edges may fail. Converging transitions require a different update.
+
+The guarantees of Section~\ref{sec:informatpriv} assume passive attackers. By Lemma~\ref{lem:art}, the encrypted state tracks the plant only while the plant executes events of $\mathcal{L}(S^c\|G)$; an event outside this language may take an artificial transition, and the encrypted state then diverges from the plant. A plant board that sends false events can also probe the logic of $S$ through the decisions. However, a supervisor board that sends wrong rows is not stopped during the run: the audit of Section~\ref{sec:audit} proves the deviation afterwards, from the commitment $C$ and the signed $h_t$. The auditor is a trusted party: it holds the seed, from which it recomputes $k_S$, the ephemeral key and every encryption of zero, so it can read the events and the tables. The signing key of the supervisor board is in its memory, so a read of that board allows forging records of later steps. Attributing a record to the supervisor before key compromise requires evidence that the record was retained or independently witnessed before the compromise.
+
+The decisions, revealed at the actuators, narrow down the possible states over time; quantifying this, for instance as state opacity, is left for future work. Finally, the encryptions of zero are drawn at boot, which bounds a run to the steps provisioned (196 and 484 rows here); an indefinite run requires refilling this stock between events (Section~\ref{sec:opt}).
+
+Resetting either board erases its shares, which are generated at boot, so the run must restart with the initial state encrypted anew and the encryptions of zero drawn again: 55\,s for the two-cluster tool (45 states) and 206\,s for the three-cluster tool (419 states).
+%\vspace{-5mm}
+\section{Conclusions}
+\label{sec:concl}
+We have shown that the supervisory control of production systems can run under partially homomorphic encryption on microcontrollers. The state of the monolithic supervisor is kept as a vector of EC-ElGamal ciphertexts and is never decrypted: events only permute the ciphertexts (Lemma~\ref{lem:perm}), the completion preserves the closed-loop languages (Proposition~\ref{prop:sc}), and each decision is a sum followed by a zero test, so that small ciphertexts suffice at the 128-bit security level. The private key is split between the supervisor and plant boards, so that neither can decrypt a cell alone, and signed records allow a trusted auditor to attribute discrepancies. On two ESP32-S3 boards, supervisors of linear cluster tools with 45 and 419 states returned the decisions of the original supervisor in 1.12\,s and 2.01\,s per step. 
+
+Future work includes measuring what packet sizes, counts and response times reveal about the supervisor, protecting the state and the tables against repeated reads, extending the method to reduced or non-injective supervisors, and an opacity analysis of the revealed decisions.
+%\vspace{-5mm}
+\section*{Appendix}
+The experimental results were obtained on the curve secp256r1, whose group has about
+$1\times10^{77}$ points. With such a curve, no table of points can be built and the
+integer associated with a point cannot be recovered; this is what protects the ciphertexts. This appendix illustrates the encryption on a curve small enough to list all its points: $y^2=x^3+2x+2$ over $\mathbb{F}_{11}$~\cite{paar2010}. Testing, for
+$x=0,\dots,10$, whether $x^3+2x+2$ is a square modulo 11 gives its 8 finite points,
+$(1,4)$, $(1,7)$, $(2,5)$, $(2,6)$, $(5,4)$, $(5,7)$, $(9,1)$ and $(9,10)$; with the
+point at infinity $\mathcal{O}$, the curve has 9 points, and every ciphertext is a pair of them (Table~\ref{tab:curve}).
+
+The homomorphic encryption consists in encrypting a message $m$ as
+$\Enc_Y(m)=(rP,mP+rY)$, with fresh randomness $r$, public key $Y=kP$ and private key
+$1\leq k\leq N-1$. The operations use the multiples of $P$, up to $(N-1)P$. The order of
+a point is the number of times it must be added to itself to reach $\mathcal{O}$.
+
+\begin{example}
+In the running example, each cell $c[j]=(U,V)$ is written as a pair of multiples of $P$. The base point is $P=(1,4)$, of order 9: its multiples $iP$, $i=1,\dots,9$, are all the points of the curve, with $9P=\mathcal{O}$ (Table~\ref{tab:curve}).
+\begin{table}[!ht]
+\caption{The points of the curve $y^2=x^3+2x+2 \pmod{11}$, written as multiples of
+$P=(1,4)$; $9P=\mathcal{O}$}
+\label{tab:curve}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}l*{9}{c}@{}}
+\toprule
+$i$  & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9\\
+$iP$ & (1,4) & (2,5) & (9,10) & (5,4) & (5,7) & (9,1) & (2,6) & (1,7) & $\mathcal{O}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+The shares are $k_P=1$ and $k_S=2$, so that $Y_P=P=(1,4)$, $Y_S=2P=(2,5)$ and the joint public key is $Y=3P=(9,10)$, taken from Table~\ref{tab:curve}.
+
+The initial vector $(1,\,0,\,0,\,0)^\top$, encrypted with the random numbers 2, 6, 1 and
+8, gives
+{\setlength{\arraycolsep}{3pt}\renewcommand{\arraystretch}{0.9}%
+\begin{equation}\label{eq:cpair}
+c=\begin{pmatrix}(2P,7P)\\(6P,\mathcal{O})\\(P,3P)\\(8P,6P)\end{pmatrix}
+=\begin{pmatrix}((2,5),(2,6))\\((9,1),\mathcal{O})\\((1,4),(9,10))\\((1,7),(9,1))\end{pmatrix}.
+\end{equation}}
+For instance, the sums of the cells used in the decisions are, in coordinates,
+\begin{equation}\nonumber
+\begin{pmatrix}c[1]\oplusc c[2]\\ c[3]\oplusc c[4]\end{pmatrix}
+=\begin{pmatrix}(8P,7P)\\(9P,9P)\end{pmatrix}
+=\begin{pmatrix}((1,7),(2,6))\\(\mathcal{O},\mathcal{O})\end{pmatrix},
+\end{equation}
+where $(2P,7P)\oplusc(6P,\mathcal{O})$ encrypts $1+0=1$ with randomness $r_1+r_2=8$
+(Section~\ref{sec:ecelgamal}), and $(P,3P)\oplusc(8P,6P)$ encrypts $0$. On this small curve,
+the multiples in Table~\ref{tab:curve} can be recovered by enumeration, so the example provides no cryptographic secrecy; its purpose is to make every operation checkable. In the implementation, secp256r1 replaces this composite-order toy group with a large prime-order group, and privacy relies on the assumptions of Section~\ref{sec:security}.
+\hfill $\lhd$
+\end{example}
+
+%\vspace{-4mm}
+\section*{Acknowledgment}
+The authors used Claude Code~\cite{claudecode} to help write and debug the code, analyze the logs, edit the text, and draw figures. All measurements come from the authors' runs and they verified all outputs and take full responsibility for them.
+\raggedbottom
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+% \newcommand{\biophoto}[1]{\includegraphics[width=1in,height=1.25in,clip,keepaspectratio]{#1}}
+% \par\noindent
+% \begin{minipage}[t]{\columnwidth}
+% \begin{IEEEbiography}[{\biophoto{foto_ana.png}}]{Ana Clara P. Gonçalves}
+% is a master's student in the Graduate Program in Electrical Engineering of the Universidade Federal de Minas Gerais (UFMG), Belo Horizonte, Brazil. She develops research on the implementation of supervisory control of discrete event systems.
+% \end{IEEEbiography}
+
+% \begin{IEEEbiography}[{\biophoto{foto_lucas.png}}]{Lucas V. R. Alves}
+% is a Professor at the Technical College of the Universidade Federal de Minas Gerais (UFMG), Belo Horizonte, Brazil. He received the B.S. degree in control and automation engineering in 2014 and the M.S. and Ph.D. degrees in electrical engineering in 2016 and 2020, respectively, all from UFMG. His research interests include discrete-event systems, supervisory control, opacity, security, and scientific computing. He also works on the development of UltraDES, an open-source computational library for the modeling, analysis, and control of discrete-event systems.
+% \end{IEEEbiography}
+
+% \begin{IEEEbiography}[{\biophoto{PatriciaPena2025.png}}]{Patrícia N. Pena}
+% is a Full Professor at the Department of Electronics Engineering of the Universidade Federal de Minas Gerais (UFMG), Belo Horizonte, Brazil. She received the B.S.(2000) and M.Sc. (2002) degrees in electrical engineering from UFMG, and the Ph.D. (2007) degree in electrical engineering from the Universidade Federal de Santa Catarina (UFSC), Brazil.  She has been a tenured professor at the Department of Electronics Engineering of UFMG since June 2008, and is the mother of twins, born and raised during her career at the university. She is a co-developer of UltraDES, an open-source library for modeling, analysis and control of discrete event systems. Her research interests include supervisory control of discrete event systems, optimization and their applications to manufacturing systems, cyber security and multiagent systems.
+% \end{IEEEbiography}
+
+% \end{minipage}
+
+\end{document}

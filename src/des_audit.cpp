@@ -12,11 +12,12 @@
 // and the session key with the plant, it feeds the engine of des_split, as node
 // NODE, every frame the plant sent it, in the order of the transcript, and
 // checks
-//   (a) the computation: every candidate, every sum and every part of a
-//       decryption the node sent is the one the seed and its inputs fix;
-//   (b) the record: the chain of every step, recomputed from the messages the
-//       node exchanged with the plant, is the one the node signed, and the
-//       signature is valid.
+//   (a) the computation: every row the node sent — the sum of its cells and of
+//       an encryption of zero, and the node's part of its decryption — is the
+//       one the seed and the events it was sent fix;
+//   (b) the record: the chain of every step, recomputed from the event as the
+//       plant sent it and the rows the node sent, is the one the node signed,
+//       and the signature is valid.
 // A difference in (a) is a deviation, which (b) makes undeniable; a message
 // the transcript lacks is a gap, reported apart.
 //
@@ -24,7 +25,8 @@
 // DES_STEPS, DES_SEED) comes from the environment, as for the nodes, and the
 // nodes' public keys from DES_PUBS_FILE. The auditor needs no private key: the
 // session key with the plant follows from the node's share, which the seed
-// gives, and the plant's public share, in its KEY.
+// gives, and the plant's public share, in its KEY; the key of the events, from
+// the node's ephemeral key, which the seed also gives.
 //
 // Exit status: 0 = every step checked, no deviation; 1 = a deviation;
 //              2 = no deviation, but gaps; 3 = the recording or the opening
@@ -116,9 +118,7 @@ static bool open_from_node(const Frame& f, Frame& out) {
 }
 static size_t item_bytes(const SplitHdr* h) {
     switch (h->type) {
-    case T_CAND:  return (size_t)h->count * CAND_ITEM;
-    case T_SUMS:  return (size_t)h->count * SUMS_ITEM;
-    case T_PART:  return PT_RAW;
+    case T_DECS:  return DECS_ITEM;
     case T_SIGN:  return 32;                 // the record; the signature is checked apart
     default:      return 0;
     }
@@ -126,7 +126,7 @@ static size_t item_bytes(const SplitHdr* h) {
 typedef std::tuple<int, uint32_t, int> Key;  // type, step, frame
 static Key key_of(const SplitHdr* h) { int t = h->type; uint32_t k = h->seq; int c = h->chunk; return Key(t, k, c); }
 static const char* type_name(int t) {
-    return t == T_CAND ? "candidates" : t == T_SUMS ? "sums" : t == T_PART ? "part of a decryption" : t == T_SIGN ? "signed record" : "?";
+    return t == T_DECS ? "row (sum and part of its decryption)" : t == T_SIGN ? "signed record" : "?";
 }
 
 static int check(const char* path, int j, const char* seed_hex) {
@@ -134,8 +134,14 @@ static int check(const char* path, int j, const char* seed_hex) {
     dep.node = j;
     dep.sup_nodes = (int)env_u32("DES_SUP_NODES", 1);
     const char* fam = getenv("DES_FAMILY");
-    dep.family = !fam || !*fam || !strcmp(fam, "LMOD") ? DES_FAMILY_LMOD : !strcmp(fam, "MONO") ? DES_FAMILY_MONO : DES_FAMILY_LMOD_RED;
+    dep.family = !fam || !*fam || !strcmp(fam, "LMOD") ? DES_FAMILY_LMOD : !strcmp(fam, "MONO") ? DES_FAMILY_MONO :
+                 !strcmp(fam, "LOC") ? DES_FAMILY_LOC : DES_FAMILY_LMOD_RED;
     dep.steps = env_u32("DES_STEPS", 0);
+    dep.pool_steps = env_u32("DES_POOL_STEPS", 0);
+    dep.rerand = env_u32("DES_RERAND", 0) != 0;
+    dep.constwork = env_u32("DES_CONSTWORK", 0) != 0;
+    dep.changed_rows = env_u32("DES_CHANGED_ROWS", 0) != 0;
+    dep.local_events = env_u32("DES_LOCAL_EVENTS", 1) != 0;
     dep.seed = env_u32("DES_SEED", 1);
     if (const char* m = getenv("DES_NODE_MAP"); m && *m) {
         const char* p = m;
@@ -203,9 +209,13 @@ static int check(const char* path, int j, const char* seed_hex) {
             return 1;
         }
     }
-    uint8_t mine[KEY_MSG];
+    uint8_t mine[KEY_MSG], eph[PT_RAW];
     if (cr_keygen(s_seed, mine) || memcmp(mine, keys[j], PT_RAW)) {
         printf("[audit] DEVIATION node %d: its share is not the one the seed gives\n", j);
+        return 1;
+    }
+    if (cr_ephemeral(s_seed, eph) || memcmp(eph, keys[j] + KEY_MSG + 32, PT_RAW)) {
+        printf("[audit] DEVIATION node %d: its ephemeral key is not the one the seed gives\n", j);
         return 1;
     }
     for (int i = 0; i < NN; ++i) {
@@ -214,7 +224,7 @@ static int check(const char* path, int j, const char* seed_hex) {
     }
     g_nkeys = NN; g_epoch = g_epochs[j];
     printf("[audit] node %d: the seed opens its commitment and gives its share; replaying it\n", j);
-    keys_complete();                                    // the joint key, the session, the initial state
+    keys_complete();                                    // the keys, the session, the initial state
 
     // The plant's frames to node j, in the order of the recording.
     for (const Rec& r : g_rec) {
@@ -245,8 +255,7 @@ static int check(const char* path, int j, const char* seed_hex) {
         if (h->src == j && h->dst == DES_PLANT && h->epoch == g_epochs[j] && item_bytes(h)) {
             if (open_from_node(r.f, p)) got.emplace(key_of(p.h()), p);
             else printf("[audit] a frame of node %d fails authentication: not from the run\n", j);
-        } else if (h->src == DES_PLANT && h->dst == j && h->epoch == g_epochs[0] &&
-                   (h->type == T_NEWST || h->type == T_DEC)) {
+        } else if (h->src == DES_PLANT && h->dst == j && h->epoch == g_epochs[0] && h->type == T_STEP) {
             p = r.f;
             if (cr_open(DES_PLANT, p.b, sizeof(SplitHdr), p.p(), SPLIT_PAYLOAD, p.b + DES_FRAME_BYTES - DES_TAG_BYTES) == 0)
                 plant.emplace(key_of(p.h()), p);
@@ -254,7 +263,7 @@ static int check(const char* path, int j, const char* seed_hex) {
     }
     std::map<uint32_t, int> bad, gap;
     uint32_t last = 0;
-    // (a) The computation: every candidate, sum and part of a decryption.
+    // (a) The computation: every row.
     for (auto& kv : want) {
         int type; uint32_t k; int c; std::tie(type, k, c) = kv.first;
         last = std::max(last, k);
@@ -284,22 +293,21 @@ static int check(const char* path, int j, const char* seed_hex) {
     uint32_t signed_ok = 0;
     chain_start(j);
     for (uint32_t k = 0; k <= last; ++k) {
-        Hashes hs[5];
-        const int types[5] = {T_CAND, T_NEWST, T_SUMS, T_DEC, T_PART};
+        Hashes hd;
         bool whole = true;
-        for (int t = 0; t < 5; ++t) {
-            const std::map<Key, Frame>& from = types[t] == T_NEWST || types[t] == T_DEC ? plant : got;
-            auto first = from.lower_bound(Key(types[t], k, 0));
-            if (first == from.end() || std::get<0>(first->first) != types[t] || std::get<1>(first->first) != k) continue;
+        uint16_t x = (uint16_t)EV_BOOT;
+        if (k > 0) {
+            auto st = plant.find(Key(T_STEP, k, 0));
+            if (st == plant.end()) whole = false; else memcpy(&x, st->second.p(), 2);
+        }
+        auto first = got.lower_bound(Key(T_DECS, k, 0));
+        if (first != got.end() && std::get<0>(first->first) == T_DECS && std::get<1>(first->first) == k) {
             int n = first->second.h()->nchunks;
-            hs[t].assign((size_t)32 * n, 0);
+            hd.assign((size_t)32 * n, 0);
             for (int c = 0; c < n; ++c) {
-                auto it = from.find(Key(types[t], k, c));
-                if (it == from.end()) { whole = false; continue; }
-                const Frame& f = it->second;
-                size_t len = types[t] == T_NEWST ? (size_t)f.h()->count * CELL_RAW :
-                             types[t] == T_DEC ? (size_t)f.h()->count * PT_RAW : item_bytes(f.h());
-                cr_sha256(f.p(), len, &hs[t][(size_t)32 * c]);
+                auto it = got.find(Key(T_DECS, k, c));
+                if (it == got.end()) { whole = false; continue; }
+                cr_sha256(it->second.p(), DECS_ITEM, &hd[(size_t)32 * c]);
             }
         }
         auto sg = got.find(Key(T_SIGN, k, 0));
@@ -308,7 +316,7 @@ static int check(const char* path, int j, const char* seed_hex) {
         uint8_t m[53]; signed_msg(j, k, rec, m);
         if (cr_verify(j, m, sizeof(m), rec + 32)) { ++bad[k]; printf("DEVIATION node %d, step %u: a bad signature of its record\n", j, (unsigned)k); }
         if (!whole) { ++gap[k]; memcpy(g_chain[j], rec, 32); continue; }
-        chain_step(j, k, hs[0], hs[1], hs[2], hs[3], hs[4]);
+        chain_step(j, k, x, hd);
         if (memcmp(g_chain[j], rec, 32) != 0) {
             ++bad[k]; printf("DEVIATION node %d, step %u: it signed a record of messages it did not exchange\n", j, (unsigned)k);
             memcpy(g_chain[j], rec, 32);
