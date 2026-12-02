@@ -1,0 +1,273 @@
+\documentclass[lettersize,journal]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}
+\usepackage[ruled,vlined]{algorithm2e}
+\SetAlFnt{\small}\SetAlCapFnt{\small}
+\usepackage{tikz,circuitikz}
+\usetikzlibrary{arrows.meta,fit,positioning}
+
+\newcommand{\Enc}{\mathrm{Enc}}
+\newcommand{\ZT}{\mathrm{ZT}}
+\newcommand{\oplusc}{\boxplus}
+\newcommand{\bigoplusc}{\mathop{\boxplus}\nolimits}
+\newcommand{\LOC}{\mathrm{LOC}}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{assumption}{Assumption}
+\newtheorem{definition}{Definition}
+\newtheorem{problem}{Problem}
+\newtheorem{example}{Example}
+\newtheorem{remark}{Remark}
+\def\TBD#1{{\color{red}#1}}                         % numbers to be checked
+\newenvironment{ntp}{\def\abstractname{Note to Practitioners}\begin{abstract}}{\end{abstract}}
+
+\title{Distributed Encrypted-State Supervisory Control with Localized Local Modular Supervisors}
+
+%\author{Ana Clara P. Gonçalves, Lucas V. R. Alves and Patrícia N. Pena}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A supervisor of a production system can be executed with its state always encrypted under an additively homomorphic scheme, Elliptic Curve ElGamal, if its state vector is moved, not multiplied, by the events. The two-board realization of this idea is limited to monolithic supervisors with injective events, gives whoever reads the supervisor board all the tables and all later events, lets two reads of its memory be matched, and needs minutes to restart. This paper removes these limits. The local modular supervisors of the plant are localized, one small controller per controllable event, deployed on the node of the component it commands. A completion that adds the cells an event merges and refills the states left over with fresh encryptions of zero extends the encrypted update to converging events, and the closed-loop languages are preserved. Each node shares the key of its cells with the plant only, learns only the events of its alphabet through a ratcheted key, re-randomizes every cell at every step and does constant work. In containers with the costs of an ESP32-S3, on two- and three-cluster tools and a flexible manufacturing system, every decision of \TBD{N} runs matched the supervisor in clear, and steps took \TBD{x--y}\,s.
+\end{abstract}
+\input{ntp}
+\begin{IEEEkeywords}
+Discrete event systems, supervisory control, supervisor localization, local modular control, encrypted control, homomorphic encryption, cybersecurity, manufacturing.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Supervisors synthesized by the Supervisory Control Theory (SCT)~\cite{ramadge1987} are finite automata whose current state determines the next control action, and they increasingly run on networked embedded devices in manufacturing cells. Whoever reads the current state of such a device learns not only which events are disabled now, which the actuators reveal anyway, but how the supervisor will react to any future sequence of events, which is what covert attacks need~\cite{tai2023,tai2025}; the state is sensitive in itself~\cite{hadjicostis2022,oliveira2023}.
+
+In~\cite{goncalves2026tase}, the monolithic supervisor of a production system is executed with its state never decrypted. The supervisor is completed so that every event is a permutation of the one-hot state vector, the vector is encrypted cell by cell with Elliptic Curve ElGamal (EC-ElGamal)~\cite{elgamal1985,miller1986,koblitz1987}, an additively homomorphic scheme with small ciphertexts, and each decision is a homomorphic sum followed by a zero test; the private key is split between a supervisor board and a plant board~\cite{desmedt1989}. On two ESP32-S3 boards, steps took 1.12\,s and 2.01\,s for cluster tools with 45 and 419 states. That work states its limitations, which motivate this one:
+\begin{enumerate}
+\item[L1)] only monolithic supervisors of production systems whose events are injective are covered; reduced supervisors, or any with converging transitions, are not;
+\item[L2)] the monolithic supervisor grows with the product of the components: the four-cluster tool has 4184 states, a 7\,s step and a 16\,min start-up;
+\item[L3)] whoever reads the supervisor board gets all the tables of the supervisor and, with the next event key, every later event;
+\item[L4)] cells only move, so two reads of the supervisor board can be matched and the state tracked;
+\item[L5)] what packet sizes, counts and response times reveal was not measured;
+\item[L6)] the encryptions of zero drawn at boot bound the length of a run;
+\item[L7)] a restart takes minutes, since every cell and every encryption of zero must be drawn again;
+\item[L8)] the measurements come from one run per supervisor.
+\end{enumerate}
+
+This paper resolves L1--L8 except for active attacks, which remain detected afterwards by an audit. Two ideas from SCT are combined with the encrypted execution. Local modular control~\cite{queiroz2000modular} replaces the monolithic supervisor by one supervisor per specification over its local plant, and supervisor localization~\cite{cai2010localization} breaks each of them into local controllers, one per controllable event, that can be deployed with the component that executes the event. The resulting controllers, which we call \emph{localized local modular controllers}, have a few states each, but their events are not injective, so the permutation of~\cite{goncalves2026tase} does not apply. The contributions are:
+\begin{enumerate}
+\item a completion for any deterministic controller: the cells an event merges are added, the states it leaves over take the cells of the states it enters without leaving, and the deficit is filled with fresh encryptions of zero; with injective events it is a permutation, as in~\cite{goncalves2026tase} (L1);
+\item a construction of one localized controller per controllable event from the local modular supervisors, with the proof that the closed loop is that of the conjunction of the local modular supervisors, checked by exploring the closed loop of three benchmarks (L1, L2);
+\item a protocol for a plant node and $M$ supervisor nodes in which each node shares the key of its cells with the plant only, learns only the events of its own alphabet, re-randomizes its cells at every event and does the same work whatever the event, and whose encryptions of zero are topped up between events (L3--L7);
+\item an implementation in containers, with the cost of the ESP32-S3 boards of~\cite{goncalves2026tase} emulated per operation and validated against them, and an evaluation with repeated runs on two- and three-cluster tools and a flexible manufacturing system, including frame loss, runs of 1000 events, audits, and measurements of what memory reads and timing reveal (L5, L8).
+\end{enumerate}
+
+Distributed implementations of SCT usually assume that each device knows its controller in clear~\cite{cai2010localization}; encrypted controllers for discrete event systems either decrypt the state at the plant~\cite{zhou2020,fritz2019} or encrypt the parameters of a Petri net controller under a scheme whose key the plant holds~\cite{fritz2026}. Here no cell of any controller is decrypted, the plant learns only the decisions, and a node learns only its own controllers and their events.
+
+Section~\ref{sec:prelim} recalls local modular control, localization and EC-ElGamal; Section~\ref{sec:problem} states the problem; Section~\ref{sec:method} presents the localized controllers and the completion on a running example; Section~\ref{sec:protocol} gives the protocol; Section~\ref{sec:impl} the implementation; Section~\ref{sec:results} the experiments; Section~\ref{sec:security} discusses security and limitations, and Section~\ref{sec:concl} concludes.
+
+\section{Preliminaries}\label{sec:prelim}
+
+\subsection{Supervisory control, local modular control and localization}
+
+A deterministic automaton $G=(Q,\Sigma,\delta,q_0,Q_m)$ has states $Q$, events $\Sigma$, a partial transition function $\delta$ ($\delta(q,\sigma)!$ when it is defined), an initial state and marked states; it generates $\mathcal{L}(G)$ and marks $\mathcal{L}_m(G)$~\cite{cassandras2021}. The events are controllable ($\Sigma_c$) or not ($\Sigma_u$). For a specification language $K$, the least restrictive nonblocking supervisor implements $\mathrm{Sup}\,\mathcal{C}(K,G)$~\cite{ramadge1987}. For $\Sigma'\subseteq\Sigma$, $P_{\Sigma'}$ is the natural projection on $\Sigma'^*$.
+
+The plant is a production system, $G=\|_{i=1}^n \hat G_i$ with pairwise disjoint alphabets~\cite{VilelaPena16}, and the specifications are $E_1,\dots,E_m$. In local modular control~\cite{queiroz2000modular}, the local plant of $E_j$ is the composition $G_j$ of the $\hat G_i$ that share an event with $E_j$, and the local modular supervisor $S_j$ is the sub-automaton of $G_j\|E_j$ with $\mathcal{L}_m(S_j)=\mathrm{Sup}\,\mathcal{C}(\mathcal{L}_m(G_j\|E_j),G_j)$. When the $S_j$ are nonconflicting, which is checked once, their conjunction is the monolithic supervisor: $\mathcal{L}(G)\cap\bigcap_j P_{\Sigma_j}^{-1}\mathcal{L}(S_j)=\mathcal{L}(S)$, with $S$ the monolithic supervisor~\cite{queiroz2000modular}. In each $S_j$ the plant component of a state is known; an event $\alpha\in\Sigma_c$ is \emph{enabled} at a state $x$ of $S_j$ if $\delta_{S_j}(x,\alpha)!$ and \emph{disabled} if not while $G_j$ can execute $\alpha$ at the plant component of $x$.
+
+Supervisor localization~\cite{cai2010localization} distributes a supervisor $S$ over the components that execute its controllable events. For $\alpha\in\Sigma_c$, two states $x,y$ of $S$ are \emph{control consistent} for $\alpha$ if $\alpha$ is not enabled at one and disabled at the other, and if $x$ and $y$ are both marked or both unmarked in $S$ whenever their plant components are both marked or both unmarked. A \emph{control congruence} for $\alpha$ is a partition of the states into cells of pairwise consistent states such that, for every event $\sigma$, the states of a cell at which $\sigma$ is defined all go to one cell. The quotient automaton, whose states are the cells and whose events with only self-loops are dropped, is a \emph{localized controller} $\LOC_\alpha$; it enables $\alpha$ at a cell if some state of the cell enables it. Cai and Wonham show that the localized controllers of all controllable events, together with the plant, have the closed loop of $S$~\cite{cai2010localization}. Control congruences are computed greedily, as in supervisor reduction~\cite{su2004reduction}.
+
+\subsection{EC-ElGamal with a split key}\label{sec:ecelgamal}
+On an elliptic curve with a base point $P$ of prime order $N$, a message $m\in\{0,1\}$ is encrypted under $Y$ as $\Enc_Y(m)=(rP,\,mP+rY)$ with a fresh random $r$. Ciphertexts add point by point, $\Enc_Y(m_1)\oplusc\Enc_Y(m_2)$ encrypting $m_1+m_2$, and $c\oplusc\Enc_Y(0)$ re-randomizes $c$. With the key split as $Y=(k_1+k_2)P$, the holder of $k_1$ computes $D=(N-k_1)U$ for $c=(U,V)$, and the holder of $k_2$ tests whether $V+D+(N-k_2)U=\mathcal{O}$, which holds if and only if $c$ encrypts zero; a sum of a few bits encrypts zero if and only if all of them do~\cite{goncalves2026tase}. Each share is published with a Schnorr proof of knowledge~\cite{schnorr1991}. The implementation uses secp256r1, with 128-bit security~\cite{nist80057}.
+
+\section{Problem Formulation}\label{sec:problem}
+
+A plant node is attached to the plant: it observes the events, fires a controllable event only if it is allowed, and applies the decisions. $M$ supervisor nodes hold the controllers. All nodes communicate over a network, in a star through the plant node. The attacker observes the network, including the timing and size of frames, and reads the memory of any one node, once, several times or continuously; the nodes follow the protocol (Section~\ref{sec:threat} discusses deviations).
+
+\begin{problem}\label{prob:main}
+Design the controllers and a protocol between the plant node and the supervisor nodes such that:
+\begin{enumerate}
+\item \textbf{correctness:} after every string of the closed loop, the plant node obtains the decisions of the conjunction of the local modular supervisors, for supervisors whose events need not be injective;
+\item \textbf{state protection:} no cell of any controller is ever decrypted, no node can decrypt a cell alone, and the supervisor nodes together cannot either;
+\item \textbf{least knowledge:} a supervisor node holds only the tables of its own controllers and learns only the events of their alphabets; the plant node learns only the decisions;
+\item \textbf{unlinkable reads:} two reads of a supervisor node's memory share no ciphertext;
+\item \textbf{uniform traffic:} frames have one size and every node sends the same number per step, with a timing independent of the event;
+\item \textbf{unbounded runs and fast restarts};
+\item \textbf{accountability:} a trusted auditor can attribute a deviation of any supervisor node.
+\end{enumerate}
+\end{problem}
+
+\section{Localized Encrypted Controllers}\label{sec:method}
+
+\begin{example}\label{ex:S}
+Consider the supervisor $S$ of~\cite{goncalves2026tase}: $Q_S=\{1,2,3,4\}$, $\Sigma_c=\{\alpha_1,\alpha_2\}$, the cycle $1\xrightarrow{\alpha_1}2\xrightarrow{\beta_1}3\xrightarrow{\alpha_2}4\xrightarrow{\beta_2}1$, for the plant $G=\hat G_1\|\hat G_2$, where $\hat G_i$ alternates $\alpha_i$ and $\beta_i$, and a specification that imposes the order $\alpha_1\beta_1\alpha_2\beta_2$. Here the only local modular supervisor is $S$ itself. $\alpha_1$ is enabled at state 1 and disabled at 3 and 4; at 2 the plant cannot execute it. $\alpha_2$ is enabled at 3 and disabled at 1 and 2; at 4 the plant cannot execute it.\hfill$\lhd$
+\end{example}
+
+\subsection{One localized controller per controllable event}\label{sec:loc}
+
+\begin{definition}[Localized local modular controllers]\label{def:loc}
+Let $S_1,\dots,S_m$ be nonconflicting local modular supervisors. For every controllable $\alpha$ and every $S_j$ that disables $\alpha$ at some state, let $\LOC_{j,\alpha}$ be the quotient of $S_j$ by a control congruence for $\alpha$. The localized controller of $\alpha$ is $\LOC_\alpha$, the quotient of $\|_j\LOC_{j,\alpha}$ by a congruence whose cells do not mix states that define $\alpha$ with states that do not. $\LOC_\alpha$ is deployed on the node of the component that executes $\alpha$, and it decides only $\alpha$: $\alpha$ is allowed if and only if it is defined at the current state of $\LOC_\alpha$. Events that no $S_j$ ever disables need no controller.
+\end{definition}
+
+\begin{proposition}\label{prop:loc}
+With the controllers of Definition~\ref{def:loc},
+$\mathcal{L}(G)\cap\bigcap_{\alpha}P_{\Sigma_\alpha}^{-1}\mathcal{L}(\LOC_\alpha)=\mathcal{L}(G)\cap\bigcap_j P_{\Sigma_j}^{-1}\mathcal{L}(S_j)$, where $\Sigma_\alpha$ is the alphabet of $\LOC_\alpha$; it is the closed loop of the monolithic supervisor.
+\end{proposition}
+\textit{Proof:} By the localization theorem of~\cite{cai2010localization} applied to $S_j$ and its local plant $G_j$, the controllers $\LOC_{j,\alpha}$ allow $\alpha$, in the closed loop with $G_j$, exactly where $S_j$ does, and each tracks a cell that contains the state of $S_j$; the composition over $j$ allows $\alpha$ exactly where every $S_j$ with $\alpha$ does. The final quotient is a congruence, so the cell of the composition tracks its state, and its cells agree on whether $\alpha$ is defined, so it allows $\alpha$ exactly where the composition does. Since the $S_j$ are nonconflicting, their conjunction is the monolithic closed loop~\cite{queiroz2000modular}.\hfill$\blacksquare$
+
+The construction is carried out by a program, which also checks the conclusion of Proposition~\ref{prop:loc} by exploring the synchronous product of $G$, the monolithic supervisor (or the conjunction of the $S_j$) and every $\LOC_\alpha$, and verifying in every reachable situation that an event is possible in one closed loop if and only if it is in the other, and that every controller whose alphabet contains a closed-loop event defines it.
+
+\begin{example}\label{ex:loc}
+For $S$ of Example~\ref{ex:S}, the congruence for $\alpha_1$ has cells $A=\{1,2\}$ and $B=\{3,4\}$: $\LOC_{\alpha_1}$ has $A\xrightarrow{\alpha_1}A$, $A\xrightarrow{\beta_1}B$, $B\xrightarrow{\beta_2}A$, and $\alpha_2$, only self-loops, leaves its alphabet. The congruence for $\alpha_2$ has cells $C=\{1,2,4\}$ and $D=\{3\}$: $\LOC_{\alpha_2}$ has $C\xrightarrow{\beta_1}D$ and $D\xrightarrow{\alpha_2}C$. Each has two states instead of four, and $\LOC_{\alpha_1}$ goes with $\hat G_1$, $\LOC_{\alpha_2}$ with $\hat G_2$.\hfill$\lhd$
+\end{example}
+
+\begin{table}[!t]
+\caption{The three benchmarks: states of the monolithic supervisor, of the local modular supervisors and of the localized controllers, and situations of the closed loop explored to check Proposition~\ref{prop:loc}.}
+\label{tab:size}
+\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Plant & Monolithic & Local modular & Localized & Nodes & Situations \\
+\midrule
+Two-cluster tool & 45 & 10 + 18 & 7 controllers, 15 & 2 & 45 \\
+Three-cluster tool & 419 & 10 + 167 & 11 controllers, 45 & 3 & 419 \\
+Flexible manufacturing & -- & 7, 327 in all & 16 controllers, 37 & 8 & 45,504 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Encrypting a controller whose events converge}\label{sec:completion}
+
+A controller $A$ with states $\{1,\dots,n\}$ is encrypted as in~\cite{goncalves2026tase}: its one-hot state vector $x$ becomes $c[q]=\Enc_Y(x[q])$. In a localized controller two states may go to the same state with the same event, so $\mathbf{B}_\sigma$ may have a row with two ones and a row with none; then the next state is not a permutation of the cells.
+
+\begin{definition}[Merging completion]\label{def:merge}
+For an event $\sigma$ of $A$, let $\mathrm{In}(q)=\{p:\delta_A(p,\sigma)=q\}$, $\mathrm{Dom}$ the states where $\sigma$ is defined and $\mathrm{Img}$ the states it enters. Let $\ell_1<\dots<\ell_a$ be the states of $\mathrm{Dom}\setminus\mathrm{Img}$ (left and not entered) and $b_1<\dots<b_{b}$ those of $\mathrm{Img}\setminus\mathrm{Dom}$ (entered and not left). The next encrypted state is
+\begin{equation}\label{eq:merge}
+c'[q]=\begin{cases}
+\bigoplusc_{p\in\mathrm{In}(q)} c[p], & q\in\mathrm{Img},\\
+c[b_i], & q=\ell_i,\ i\le b,\\
+\Enc_Y(0)\ \text{(fresh)}, & q=\ell_i,\ i>b,\\
+c[q], & \text{otherwise}.
+\end{cases}
+\end{equation}
+\end{definition}
+
+Since $|\mathrm{Dom}|\ge|\mathrm{Img}|$, $a\ge b$, and the \emph{deficit} $a-b=|\mathrm{Dom}|-|\mathrm{Img}|$ is the number of fresh encryptions of zero; it is zero if and only if $\sigma$ is injective, and then~\eqref{eq:merge} is a permutation of the cells that swaps the states left with the states entered, as the completion of~\cite{goncalves2026tase}.
+
+\begin{lemma}\label{lem:merge}
+If $c$ encrypts the one-hot vector of a state $q^*$ at which $\sigma$ is defined, then $c'$ in~\eqref{eq:merge} encrypts the one-hot vector of $\delta_A(q^*,\sigma)$.
+\end{lemma}
+\textit{Proof:} The cells of the states outside $\mathrm{Dom}$ encrypt 0, since $q^*\in\mathrm{Dom}$; so do the cells copied in the second and fourth cases, and the fresh ones. A sum in the first case encrypts 1 if and only if $q^*\in\mathrm{In}(q)$, that is, $q=\delta_A(q^*,\sigma)$, and 0 otherwise, since it adds bits of which at most one is 1.\hfill$\blacksquare$
+
+\begin{proposition}\label{prop:enc}
+Let every $\LOC_\alpha$ be encrypted and updated by~\eqref{eq:merge} for the events of its alphabet. After every string of the closed loop of Proposition~\ref{prop:loc}, every encrypted vector encrypts the one-hot vector of the current state of its controller, and the decision of $\alpha$, the zero test of $\bigoplusc_{q:\,\delta_{\LOC_\alpha}(q,\alpha)!}c_\alpha[q]$, is the decision of the monolithic supervisor.
+\end{proposition}
+\textit{Proof:} By induction on the string. In the closed loop, an event of the alphabet of $\LOC_\alpha$ occurs only at a state where $\LOC_\alpha$ defines it (Proposition~\ref{prop:loc} and the check that every controller defines the closed-loop events of its alphabet), so Lemma~\ref{lem:merge} applies; events outside the alphabet leave the vector unchanged, as they leave the controller. The sum encrypts 1 if and only if $\alpha$ is defined at the current state, which is the decision of $\LOC_\alpha$ and, by Proposition~\ref{prop:loc}, of the monolithic supervisor.\hfill$\blacksquare$
+
+As in~\cite{goncalves2026tase}, an event outside the closed loop may break the tracking: an artificial transition, or here a fresh zero, can then be taken by the true state. Of the 34 localized controllers of the benchmarks, 4 have converging events, all in the three-cluster tool, with deficits of 1 to 4.
+
+\begin{example}\label{ex:enc}
+On the curve of~\cite{goncalves2026tase}, $y^2=x^3+2x+2$ over $\mathbb{F}_{11}$ with $P=(1,4)$ of order 9, let the plant share be $k_0=1$ and the node share $k_1=2$, so that $Y=3P$. $\LOC_{\alpha_1}$ of Example~\ref{ex:loc} starts at $A$: $c=(c[A],c[B])=((2P,7P),(6P,\mathcal{O}))$, with random numbers 2 and 6. At $\beta_1$, $\mathrm{Dom}=\{A\}$ and $\mathrm{Img}=\{B\}$, so~\eqref{eq:merge} swaps the cells: $c'=((6P,\mathcal{O}),(2P,7P))$. The decision of $\alpha_1$ sums the cells of the states that define it, here $c'[A]$, with a fresh encryption of zero $(2P,6P)$: $(8P,6P)$. The node sends $D=(9-2)\,8P=2P$, and the plant tests $6P+2P+(9-1)\,8P=72P=\mathcal{O}$: $\alpha_1$ is disabled at state 3, as in $S$.\hfill$\lhd$
+\end{example}
+
+\section{The Protocol}\label{sec:protocol}
+
+\begin{figure}[!t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[font=\small, >={Stealth[length=4pt]},
+  nd/.style={draw, rectangle, rounded corners=2pt, minimum width=2.0cm, minimum height=0.9cm, align=center}]
+\node[nd] (P) at (0,0) {Plant node\\$k_0$, events, decisions};
+\node[nd] (N1) at (-3.2,2.1) {Node 1\\$k_1$, $\LOC_{11},\dots$};
+\node[nd] (N2) at (0,2.1) {Node 2\\$k_2$, $\LOC_{21},\dots$};
+\node[nd] (N3) at (3.2,2.1) {Node $M$\\$k_M$, $\LOC_{\alpha},\dots$};
+\foreach \n in {N1,N2,N3} {
+  \draw[->] ([xshift=-2mm]P.north) -- node[pos=0.55, left, font=\scriptsize] {} ([xshift=-2mm]\n.south);
+  \draw[->] ([xshift=2mm]\n.south) -- ([xshift=2mm]P.north);
+}
+\node[font=\scriptsize, align=center] at (-2.6,0.75) {$\sigma$ or $\bot$, under $K_{j,t}$};
+\node[font=\scriptsize, align=center] at (2.7,0.75) {rows $(U,V,D_j)$,\\ record $h_t$};
+\end{tikzpicture}}
+\caption{The plant node and $M$ supervisor nodes. The cells of node $j$ are encrypted under $(k_0+k_j)P$; the event travels to node $j$ under its own ratcheted key, as $\bot$ when it is not in the node's alphabet; every frame is 1400 bytes and encrypted.}
+\label{fig:arch}
+\end{figure}
+
+Fig.~\ref{fig:arch} shows the nodes. The supervisor node $j$ holds the localized controllers of a set of components and their encrypted vectors.
+
+\subsection{Keys}
+At boot, every node draws its share $k_j$ and publishes $Y_j=k_jP$ with a Schnorr proof; the plant node draws $k_0$. The cells of node $j$ are encrypted under $Y_0+Y_j$, so that each row of node $j$ is decrypted by node $j$ and the plant node only. With one controller per controllable event (Definition~\ref{def:loc}), a row never needs the cells of two nodes, and the decryption has no round besides the row itself. No node can decrypt a cell alone, and the supervisor nodes together cannot decrypt any cell without $k_0$. The frames between the plant and node $j$ are encrypted with AES-256-GCM under session keys derived from $k_0k_jP$ and from the digest of every node's published key, so that two nodes that saw different keys cannot talk.
+
+\subsection{Events}
+The event reaches node $j$ as the index of $\sigma$, or a code $\bot$ if $\sigma$ is not in the alphabet $\Sigma^{(j)}$ of its controllers (\emph{local events}), XOR the first two bytes of $\mathrm{HMAC}(K_{j,t},\text{``event''})$~\cite{rfc2104}, after which both sides replace $K_{j,t}$ by $K_{j,t+1}=\mathrm{HMAC}(K_{j,t},\text{``next''})$. $K_{j,1}$ is derived from $e_jk_0P$, where $e_j$ is an ephemeral key of node $j$, published as $E_j=e_jP$ and erased once $K_{j,1}$ is made, so that $k_j$, which stays in memory, does not give $K_{j,1}$. Every node receives one frame per step, of the same size, whatever the event.
+
+\subsection{A step}
+After the plant fires $\sigma$, every node $j$ in parallel:
+\begin{enumerate}
+\item decrypts the code; if it is $\sigma$, updates the vector of every controller with $\sigma$ in its alphabet by~\eqref{eq:merge}, taking the deficit from its stock of encryptions of zero;
+\item with \emph{constant work}, adds dummy points until it has done as many point additions as for the event that costs the most;
+\item with \emph{re-randomization}, adds a fresh encryption of zero to every cell;
+\item for every controller it holds, sends one row, $(U,V)=\bigoplusc_{q:\,\delta(q,\alpha)!}c_\alpha[q]\oplusc \Enc_Y(0)$ and $D_j=(N-k_j)U$, one per frame, as soon as it is made;
+\item signs the record $h_t=\mathrm{SHA\text{-}256}(h_{t-1}\,\|\,t\,\|\,\tilde\sigma_{j,t}\,\|\,H(\text{rows}))$, where $\tilde\sigma_{j,t}$ is the encrypted code.
+\end{enumerate}
+The plant tests each row as it arrives, $V+D_j+(N-k_0)U=\mathcal{O}$, and allows $\alpha$ when the row of $\LOC_\alpha$ encrypts 1. It fires the next event once every node has signed and is ready. A lost row is asked for again after twice the gap at which the rows of that node arrive, plus 300\,ms; a lost event frame is sent again with the same bytes.
+
+\subsection{Encryptions of zero: a stock that is topped up}
+Every node needs, per step, one encryption of zero per row, the largest deficit of an event over its controllers, and, with re-randomization, one per cell. They are drawn from a seed-derived key $z_t$ that moves on with a hash ratchet as soon as the bundle of step $t$ is drawn. At boot a node draws the bundles of the first $K$ steps; between events it tops the stock up again to $K$ bundles ahead, so a run has no end; a step whose bundle is missing draws it on the spot. The plant node draws none.
+
+\subsection{Audit}
+Every supervisor node commits at boot to its tables and to a seed from which it derives its share, its ephemeral key, its initial cells and $z_0$, and erases the seed once the initial state is encrypted. The plant node checks each signed $h_t$ against what it sent and received, and records the frames. An auditor given the seed of node $j$ opens the commitment, replays node $j$ with the frames the plant sent it, and compares every row the node sent; a mismatch is a deviation, undeniable by the signature.
+
+\section{Implementation}\label{sec:impl}
+Each node is a Linux container: the same image serves every node, each container mounts only its own identity key as a secret, and the containers communicate by UDP multicast in frames of 1400 bytes on one bridge network, as the boards did on one Wi-Fi access point. The engine is C++ with mbedTLS 3.6, the library the boards use, and keeps the same code paths for the boards. The localized controllers are generated by a Python program that synthesizes the local modular supervisors, localizes them, checks Proposition~\ref{prop:loc} and writes the tables; its local modular supervisors have the sizes of those of the UltraDES library.
+
+The cost of the ESP32-S3 is emulated during the steps: each scalar multiplication takes at least 113.6\,ms, a row 15.9\,ms plus 0.38\,ms per point added, a zero test 10.7\,ms besides its multiplication, and a re-randomized or merged cell 17.7\,ms; frames are paced by 1\,ms. These are the costs measured on the boards of~\cite{goncalves2026tase}; the emulation sleeps, so that nodes do not compete for the processors of the host. With the protocol of the two boards (one supervisor node holding the monolithic supervisor), the emulation gives \TBD{1060.3} and \TBD{1920.8}\,ms per step for the two- and three-cluster tools, against 1119.3 and 2013.1\,ms on the boards: within \TBD{5.3\,\%} and \TBD{4.6\,\%}, the difference being of the order of the 60\,ms of Wi-Fi per step that the containers do not have. The boot is not emulated and is converted from its counts, at 227.2\,ms per encryption.
+
+\section{Experimental Results}\label{sec:results}
+\TBD{[Filled from docs/resultados: setup; correctness and audit; Table of time per step; scaling; options; loss; long runs; reads, timing and exposure.]}
+
+\section{Security and Limitations}\label{sec:security}
+
+As in~\cite{goncalves2026tase}, this section states informally what each observer learns under the threat model of Section~\ref{sec:problem}, with nodes that follow the protocol; it is not a formal proof. Table~\ref{tab:leak} compares it with the two boards.
+
+\begin{table}[!t]
+\caption{What each observer learns: the two boards of~\cite{goncalves2026tase} against the localized nodes with local events, re-randomization and constant work.}
+\label{tab:leak}
+\centering\footnotesize\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Observer & Two boards~\cite{goncalves2026tase} & Localized nodes \\
+\midrule
+Network & when steps happen; timing & when steps happen \\
+One read of a node & all tables; later events & its controllers' tables; later events of its alphabet \\
+Two reads of a node & the permutation between them & nothing more than one read \\
+Continuous read of a node & every state and event & its controllers' states and events \\
+Plant & events, decisions & events, decisions \\
+Plant and one node & every cell & that node's cells \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{Network.} Every frame is 1400 bytes and encrypted, every node receives one event frame and sends one row per controller at every step, and the event travels under a ratcheted key. With constant work the time of a node's rows does not depend on the event (Section~\ref{sec:results}). The observer learns when the steps happen.
+
+\emph{One read of a supervisor node.} Between two steps its memory holds its tables, $k_j$, its cells, the next event key and its stock; the seed, $e_j$, the earlier event keys and $z$ keys, and the last event have been erased. It cannot decrypt a cell without $k_0$. Unlike the supervisor board of~\cite{goncalves2026tase}, it holds only the controllers of its components and, from the next event key, learns only the later events of their alphabets: Section~\ref{sec:results} quantifies both.
+
+\emph{Several reads.} With re-randomization no cell of one read is in the other, so the reads cannot be matched, which resolves L4; without it, as on the boards, every cell is found again. A continuous read still follows the states of the node's controllers, as the node knows its own events.
+
+\emph{Plant.} It receives one row per controller and per step; the fresh encryption of zero of each row makes $U$ unrelated to the cells, so a row carries only its decision, as in~\cite{goncalves2026tase}. With one controller per event, the plant learns the decision of each event and not which local modular supervisor disables it: with the local modular supervisors as factors, each would send its own row, and the plant would learn every supervisor's decision.
+
+\subsection{Threat model and remaining limitations}\label{sec:threat}
+
+The guarantees assume nodes that follow the protocol. A supervisor node that sends wrong rows is not stopped during the run; the audit attributes the deviation afterwards. A plant that sends events outside the closed loop may break the tracking (Proposition~\ref{prop:enc}) and can probe the controllers through the decisions. The plant and one node together decrypt that node's cells; a key split among all nodes would avoid it at the cost of a round of partial decryptions by every node for every row. The plant node is the bottleneck: it tests every row, so a step grows with the number of controllable events. Times come from containers with the costs of the boards emulated per operation, validated within 5\,\% on the protocol of the two boards; the distributed protocol has not yet run on boards. Finally, the decisions narrow down the state over time; an opacity analysis remains open.
+
+\section{Conclusions}\label{sec:concl}
+The localized local modular controllers, one per controllable event and deployed with the component that executes it, make encrypted supervisory control distributed: each node holds a few states, shares the key of its cells with the plant only, learns only the events of its alphabet, and cannot be read twice to any purpose. A completion that adds the cells an event merges extends the encrypted update to any deterministic controller, with the closed-loop languages preserved. Future work includes running the nodes on boards and industrial edge devices, active attackers, and an opacity analysis of the decisions.
+
+\section*{Acknowledgment}
+The authors used Claude Code~\cite{claudecode} to help write and debug the code, analyze the logs, edit the text, and draw figures. All measurements come from the authors' runs and they verified all outputs and take full responsibility for them.
+
+\bibliographystyle{IEEEtran}
+\bibliography{../references}
+\end{document}
