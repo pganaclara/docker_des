@@ -35,7 +35,7 @@
 \maketitle
 
 \begin{abstract}
-A supervisor of a production system can run with its state always encrypted under Elliptic Curve ElGamal, an additively homomorphic scheme, if events move its state vector instead of multiplying it. The two-board realization of this idea covers only monolithic supervisors with injective events, gives whoever reads the supervisor board all tables and later events, lets two reads be matched, and needs minutes to restart. This paper removes these limits. The local modular supervisors are localized into one small controller per controllable event, deployed on the node of the component it commands. A completion that adds the cells an event merges and fills the states left over with fresh encryptions of zero handles converging events, and preserves the closed-loop languages. Each node shares the key of its cells with the plant only, learns only its own events, re-randomizes its cells at every step and does constant work. In containers with the costs of an ESP32-S3, on two- and three-cluster tools and a flexible manufacturing system, every decision of 165 runs matched the supervisor in clear, and steps took 0.93 to 1.99\,s, up to 28\,\% less than the two boards.
+A supervisor of a production system can run with its state always encrypted under Elliptic Curve ElGamal, an additively homomorphic scheme, if events move its state vector instead of multiplying it. The two-board realization of this idea covers only monolithic supervisors with injective events, gives whoever reads the supervisor board all tables and later events, lets two reads be matched, and needs minutes to restart. This paper removes these limits. The local modular supervisors are localized into one small controller per controllable event, deployed on the node of the component it commands. A completion that adds the cells an event merges and fills the states left over with fresh encryptions of zero handles converging events, and preserves the closed-loop languages. Each node shares the key of its cells with the plant only, learns only its own events, re-randomizes its cells at every step and does constant work. In containers with the costs of an ESP32-S3, on two- and three-cluster tools and a flexible manufacturing system, every decision of 165 runs matched the supervisor in clear, and steps took 0.93 to 1.99\,s, up to 28\,\% less than the two-board protocol under the same emulation.
 \end{abstract}
 \input{ntp}
 \begin{IEEEkeywords}
@@ -234,18 +234,20 @@ The experiments ran on a virtual machine with 4 processors, Docker 29.9 and an U
 In all 165 runs, 18,840 steps and 164,491 decisions of controllable events that the plant could execute, the decision of the encrypted controllers equaled that of the reference supervisor computed in clear by the plant node: the monolithic supervisor, or the conjunction of the local modular supervisors; the plant node also checked 66,840 signed records. In audited runs of all three benchmarks, with and without re-randomization, with 10\,\% of frames lost and over 1000 events, the auditor replayed every node from its seed and the plant's recording without finding a deviation. Nodes built to add an encryption of one to their first row at step 3 were pointed out by the auditor at step 3 and at that row, with their signed records matching, also where the deviation did not change a decision.
 
 \begin{table*}[!t]
-\caption{Time per step with the costs of the ESP32-S3 (5 runs each, mean $\pm$ 95\,\% confidence interval), from the event to the last decision, and start-up of the slowest node with the costs of the boards: the initial state alone, and with the stock of the whole trace. Priv.: re-randomization and constant work.}
+\caption{Time per step with the costs of the ESP32-S3 (5 runs each, mean $\pm$ 95\,\% confidence interval), from the event to the last decision, and start-up of the slowest node with the costs of the boards: the initial state alone, and with the stock of the whole trace. Priv.: re-randomization and constant work. $^\dagger$Measured on the two ESP32-S3 boards, one run~\cite{goncalves2026tase}; every other row is emulated in containers.}
 \label{tab:time}
 \centering\footnotesize\setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}llrrrrrr@{}}
 \toprule
 Plant & Supervisors & Nodes & Cells of the largest node & Rows & Step (ms) & Initial state (s) & With the stock (s) \\
 \midrule
-Two-cluster tool & monolithic (two boards~\cite{goncalves2026tase}) & 1 & 45 & 7 & 1,059.6 $\pm$ 0.4 & 10.2 & 56.3 \\
+Two-cluster tool & monolithic, boards~\cite{goncalves2026tase}$^\dagger$ & -- & 45 & 7 & 1,119.3 & 10.3 & 55.0 \\
+ & monolithic, protocol of~\cite{goncalves2026tase} & 1 & 45 & 7 & 1,059.6 $\pm$ 0.4 & 10.2 & 56.3 \\
  & local modular & 2 & 18 & 10 & 1,270.7 $\pm$ 0.5 & 4.1 & 43.6 \\
  & localized & 2 & 9 & 7 & 928.9 $\pm$ 0.3 & 2.0 & 28.4 \\
  & localized, priv. & 2 & 9 & 7 & 1,037.8 $\pm$ 1.7 & 2.0 & 87.7 \\
-Three-cluster tool & monolithic (two boards~\cite{goncalves2026tase}) & 1 & 419 & 11 & 1,921.9 $\pm$ 1.6 & 95.2 & 207.7 \\
+Three-cluster tool & monolithic, boards~\cite{goncalves2026tase}$^\dagger$ & -- & 419 & 11 & 2,013.1 & 95.6 & 205.8 \\
+ & monolithic, protocol of~\cite{goncalves2026tase} & 1 & 419 & 11 & 1,921.9 $\pm$ 1.6 & 95.2 & 207.7 \\
  & local modular & 2 & 167 & 14 & 1,726.5 $\pm$ 0.9 & 37.9 & 140.2 \\
  & localized & 3 & 23 & 11 & 1,384.5 $\pm$ 0.3 & 5.2 & 85.4 \\
  & localized, priv. & 3 & 23 & 11 & 1,513.7 $\pm$ 0.7 & 5.2 & 311.9 \\
@@ -257,7 +259,7 @@ FMS & local modular & 7 & 164 & 52 & 6,054.4 $\pm$ 0.7 & 37.3 & 149.7 \\
 \end{table*}
 
 \subsection{Time per step}
-Table~\ref{tab:time} gives the steps with the costs of the boards. The plant node tests every row, one zero test of 124.3\,ms each, while the nodes make theirs in parallel; a step is therefore about the number of rows times the zero test, plus the first row. The localized controllers have one row per controllable event, the fewest possible, and their nodes make few rows each: a step takes 12\,\% less than the two boards for the two-cluster tool and 28\,\% less for the three-cluster tool. The local modular supervisors, with one row per supervisor and event, are slower than the localized controllers in every benchmark, and in the FMS three times slower, with 52 rows against 16. Re-randomization and constant work add 36 to 129\,ms per step, the encryptions of zero being drawn beforehand. Unencrypted, the same controllers take 0.02 to 0.08\,\textmu s per step on the host.
+Table~\ref{tab:time} gives the steps with the costs of the boards. The plant node tests every row, one zero test of 124.3\,ms each, while the nodes make theirs in parallel; a step is therefore about the number of rows times the zero test, plus the first row. The localized controllers have one row per controllable event, the fewest possible, and their nodes make few rows each: under the same emulation, a step takes 12\,\% less than the monolithic supervisor on one node, the protocol of the two boards, for the two-cluster tool and 28\,\% less for the three-cluster tool (17\,\% and 31\,\% less than the 1,119.3 and 2,013.1\,ms measured on the boards, a comparison that also includes the 5\,\% by which the emulation falls short of the boards). The local modular supervisors, with one row per supervisor and event, are slower than the localized controllers in every benchmark, and in the FMS three times slower, with 52 rows against 16. Re-randomization and constant work add 36 to 129\,ms per step, the encryptions of zero being drawn beforehand. Unencrypted, the same controllers take 0.02 to 0.08\,\textmu s per step on the host.
 
 \begin{table}[!t]
 \caption{The localized controllers on more or fewer nodes, and two options, with the costs of the ESP32-S3 (3 runs each; step in ms, mean $\pm$ 95\,\% confidence interval).}

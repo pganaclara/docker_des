@@ -57,16 +57,21 @@ passo 3 e na linha certa (`results/*-cheat`).
 
 ### 3. Tempo por passo com o custo do ESP32-S3
 
-5 execuções cada, média ± IC 95 %. A emulação reproduz as duas placas em −5,3 %
-(ct2) e −4,5 % (ct3); a diferença é da ordem do Wi-Fi que os containers não têm.
+Tudo emulado em containers (5 execuções cada, média ± IC 95 %), exceto as duas
+linhas "medido nas duas placas", que são do artigo da T-ASE. A emulação do
+protocolo das duas placas fica 5,3 % (ct2) e 4,5 % (ct3) abaixo do medido nas
+placas; a diferença é da ordem do Wi-Fi que os containers não têm. O SFM nunca
+rodou nas placas.
 
 | problema | supervisores | nós | linhas | passo (ms) | estado inicial do maior nó, nas placas (s) |
 |---|---|---|---|---|---|
-| ct2 | monolítico (= as duas placas) | 1 | 7 | 1 059,6 ± 0,4 | 10,2 |
+| ct2 | monolítico, **medido nas duas placas** (artigo da T-ASE, 1 execução) | — | 7 | 1 119,3 | 10,3 |
+| ct2 | monolítico num nó (o protocolo das duas placas), emulado | 1 | 7 | 1 059,6 ± 0,4 | 10,2 |
 | ct2 | modular local | 2 | 10 | 1 270,7 ± 0,5 | 4,1 |
 | ct2 | **localizado** | 2 | 7 | **928,9 ± 0,3** | **2,0** |
 | ct2 | localizado, re-rand. + trabalho constante | 2 | 7 | 1 037,8 ± 1,7 | 2,0 |
-| ct3 | monolítico (= as duas placas) | 1 | 11 | 1 921,9 ± 1,6 | 95,2 |
+| ct3 | monolítico, **medido nas duas placas** (artigo da T-ASE, 1 execução) | — | 11 | 2 013,1 | 95,6 |
+| ct3 | monolítico num nó (o protocolo das duas placas), emulado | 1 | 11 | 1 921,9 ± 1,6 | 95,2 |
 | ct3 | modular local | 2 | 14 | 1 726,5 ± 0,9 | 37,9 |
 | ct3 | **localizado** | 3 | 11 | **1 384,5 ± 0,3** | **5,2** |
 | ct3 | localizado, re-rand. + trabalho constante | 3 | 11 | 1 513,7 ± 0,7 | 5,2 |
@@ -74,7 +79,9 @@ passo 3 e na linha certa (`results/*-cheat`).
 | FMS | **localizado** | 8 | 16 | **1 952,4 ± 0,3** | **3,4** |
 | FMS | localizado, re-rand. + trabalho constante | 8 | 16 | 1 988,2 ± 0,4 | 3,4 |
 
-- O localizado é **12 % (ct2) e 28 % (ct3) mais rápido que as duas placas** e
+- Na mesma emulação, o localizado é **12 % (ct2) e 28 % (ct3) mais rápido que o
+  protocolo das duas placas** (17 % e 31 % abaixo do medido nas placas, mas essa
+  comparação mistura emulação e medida), e
   **3× mais rápido que o modular local no FMS** (uma linha por evento, não por
   supervisor e evento: 16 contra 52).
 - A planta testa todas as linhas em série e é o gargalo: distribuir encurta o
