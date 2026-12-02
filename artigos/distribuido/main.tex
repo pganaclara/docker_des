@@ -226,7 +226,72 @@ Each node is a Linux container: the same image serves every node, each container
 The cost of the ESP32-S3 is emulated during the steps: each scalar multiplication takes at least 113.6\,ms, a row 15.9\,ms plus 0.38\,ms per point added, a zero test 10.7\,ms besides its multiplication, and a re-randomized or merged cell 17.7\,ms; frames are paced by 1\,ms. These are the costs measured on the boards of~\cite{goncalves2026tase}; the emulation sleeps, so that nodes do not compete for the processors of the host. With the protocol of the two boards (one supervisor node holding the monolithic supervisor), the emulation gives \TBD{1060.3} and \TBD{1920.8}\,ms per step for the two- and three-cluster tools, against 1119.3 and 2013.1\,ms on the boards: within \TBD{5.3\,\%} and \TBD{4.6\,\%}, the difference being of the order of the 60\,ms of Wi-Fi per step that the containers do not have. The boot is not emulated and is converted from its counts, at 227.2\,ms per encryption.
 
 \section{Experimental Results}\label{sec:results}
-\TBD{[Filled from docs/resultados: setup; correctness and audit; Table of time per step; scaling; options; loss; long runs; reads, timing and exposure.]}
+
+\subsection{Setup}
+The experiments ran on a virtual machine with 4 processors, Docker 29.9 and an Ubuntu 26.04 image with mbedTLS 3.6, one processor per container, on secp256r1. The three benchmarks are the linear cluster tools with two and three clusters of~\cite{WareSu2017,goncalves2026tase} and the flexible manufacturing system (FMS) of~\cite{queiroz2000modular}, with eight machines and seven specifications. Each runs along the admissible trace of 28, 44 and 44 events of its header, or along 1000 events drawn by a planner among those the plant can execute and the supervisors allow. The localized controllers are deployed with their components: one node per cluster (2 and 3 nodes) and one per machine of the FMS (8 nodes). For comparison, the monolithic supervisor runs on one node, which is the protocol of the two boards of~\cite{goncalves2026tase}, and the local modular supervisors on one node each. Every scenario was repeated 3 times at the speed of the host and 5 times with the costs of the ESP32-S3; Table~\ref{tab:time} gives means and 95\,\% confidence intervals over the runs (Student's $t$).
+
+\subsection{Correctness and audit}
+In all \TBD{109} runs, \TBD{16,632} steps and \TBD{141,491} decisions of controllable events that the plant could execute, the decision of the encrypted controllers equaled that of the reference supervisor computed in clear by the plant node: the monolithic supervisor, or the conjunction of the local modular supervisors; the plant node also checked \TBD{58,018} signed records. In audited runs of all three benchmarks, with and without re-randomization, with 10\,\% of frames lost and over 1000 events, the auditor replayed every node from its seed and the plant's recording without finding a deviation. Nodes built to add an encryption of one to their first row at step 3 were pointed out by the auditor at step 3 and at that row, with their signed records matching, also where the deviation did not change a decision.
+
+\begin{table*}[!t]
+\caption{Time per step with the costs of the ESP32-S3 (5 runs each, mean $\pm$ 95\,\% confidence interval), from the event to the last decision, and start-up of the slowest node with the costs of the boards: the initial state alone, and with the stock of the whole trace. Priv.: re-randomization and constant work.}
+\label{tab:time}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Plant & Supervisors & Nodes & Cells of the largest node & Rows & Step (ms) & Initial state (s) & With the stock (s) \\
+\midrule
+Two-cluster tool & monolithic (two boards~\cite{goncalves2026tase}) & 1 & 45 & 7 & \TBD{1,059.5 $\pm$ 0.6} & 10.2 & \TBD{56.3} \\
+ & local modular & 2 & 18 & 10 & \TBD{1,270.7 $\pm$ 0.8} & 4.1 & \TBD{43.6} \\
+ & localized & 2 & 9 & 7 & \TBD{928.8 $\pm$ 0.4} & 2.0 & \TBD{28.4} \\
+ & localized, priv. & 2 & 9 & 7 & \TBD{1,037.2 $\pm$ 0.4} & 2.0 & \TBD{87.7} \\
+Three-cluster tool & monolithic (two boards~\cite{goncalves2026tase}) & 1 & 419 & 11 & \TBD{1,921.4 $\pm$ 1.0} & 95.2 & \TBD{207.7} \\
+ & local modular & 2 & 167 & 14 & \TBD{1,726.1 $\pm$ 0.1} & 37.9 & \TBD{140.2} \\
+ & localized & 3 & 23 & 11 & \TBD{1,384.4 $\pm$ 0.4} & 5.2 & \TBD{85.4} \\
+ & localized, priv. & 3 & 23 & 11 & \TBD{1,513.5 $\pm$ 0.5} & 5.2 & \TBD{311.9} \\
+FMS & local modular & 7 & 164 & 52 & \TBD{6,054.3 $\pm$ 1.8} & 37.3 & \TBD{149.7} \\
+ & localized & 8 & 15 & 16 & \TBD{1,952.3 $\pm$ 0.3} & 3.4 & \TBD{54.5} \\
+ & localized, priv. & 8 & 15 & 16 & \TBD{1,988.0 $\pm$ 0.4} & 3.4 & \TBD{207.9} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Time per step}
+Table~\ref{tab:time} gives the steps with the costs of the boards. The plant node tests every row, one zero test of 124.3\,ms each, while the nodes make theirs in parallel; a step is therefore about the number of rows times the zero test, plus the first row. The localized controllers have one row per controllable event, the fewest possible, and their nodes make few rows each: a step takes \TBD{12\,\%} less than the two boards for the two-cluster tool and \TBD{28\,\%} less for the three-cluster tool. The local modular supervisors, with one row per supervisor and event, are slower than the localized controllers in every benchmark, and in the FMS three times slower, with 52 rows against 16. Re-randomization and constant work add \TBD{36 to 129}\,ms per step, the encryptions of zero being drawn beforehand. Unencrypted, the same controllers take 0.02 to 0.08\,\textmu s per step on the host.
+
+\TBD{[Scaling and options: filled from the scale and options groups.]}
+
+\subsection{Start-up and long runs}
+A node's start-up encrypts its cells and draws its stock. With the localized controllers, the largest node has 9, 23 and 15 cells, so its initial state takes 2.0, 5.2 and 3.4\,s with the costs of the boards, against 10.2\,s and 95.2\,s for the monolithic supervisors of the cluster tools (and 950\,s for the four-cluster tool~\cite{goncalves2026tase}). Since the stock is topped up between events, it need not cover the run: in 12 runs of 1000 events with a stock of 20 steps, every encryption of zero after boot was drawn between events and none during a step, so a restarted node is back in seconds and a run has no end (L6, L7). The planner visited \TBD{...} decisions in these runs, all equal to the reference.
+
+\subsection{Frame loss}
+With 5\,\% and 10\,\% of the received frames dropped at every node, every decision of every run was correct; lost rows were asked for again after twice the gap at which they arrive and lost event frames were sent again with the same bytes, at the cost of a mean step of \TBD{0.3 to 1.4}\,s at the speed of the host instead of \TBD{7 to 18}\,ms.
+
+\subsection{What a node, two reads and the network reveal}
+Table~\ref{tab:exposure} gives, from the tables, what one read of a node exposes. On the two boards the supervisor board holds the whole supervisor and learns every event; with the localized controllers the largest node holds 20\,\%, 5\,\% and 5\,\% of the states of the monolithic supervisor (FMS: of the local modular supervisors) and learns the events of 16 of 28, 34 of 44 and 28 of 44 steps of the trace, and the other nodes of the FMS only 2 to 8 (L3).
+
+\begin{table}[!t]
+\caption{What one read of a node exposes: the share of the supervisor's states it holds and the steps of the trace whose event it learns, for the node that holds the most.}
+\label{tab:exposure}
+\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lllrr@{}}
+\toprule
+Plant & Supervisors & Node & States & Steps told \\
+\midrule
+Two-cluster tool & monolithic & 1 of 1 & 100\,\% & 28 of 28 \\
+ & localized & 1 of 2 & 20\,\% & 16 of 28 \\
+Three-cluster tool & monolithic & 1 of 1 & 100\,\% & 44 of 44 \\
+ & local modular & 2 of 2 & 40\,\% & 40 of 44 \\
+ & localized & 2 of 3 & 5\,\% & 34 of 44 \\
+FMS & local modular & 7 of 7 & 50\,\% & 28 of 44 \\
+ & localized & 3 of 8 & 5\,\% & 28 of 44 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+To test reads, the nodes printed a fingerprint of every cell after every step, which is what a reader of their memory between steps sees. With the monolithic supervisor, every cell of a read is found in the read one or five steps later, so the reader learns the permutation between them; with the localized controllers without re-randomization, 82\,\% to 100\,\% are found; with re-randomization, none is, in any node (L4).
+
+An observer of the network sees, per step and per node, one event frame and the same number of rows, of the same size. For every node, the mean time of its last row differs between events by \TBD{1 to 3}\,ms in most nodes (\TBD{39}\,ms at most), against steps of \TBD{0.5 to 1}\,s and a noise of the same order within an event, so the timing does not tell the events apart (L5).
 
 \section{Security and Limitations}\label{sec:security}
 
