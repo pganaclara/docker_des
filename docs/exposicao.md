@@ -7,14 +7,14 @@ Gerado por `scripts/exposure.py` a partir dos cabeçalhos. A participação é s
 | ct2 | monolithic, 1 node | 1 | Mono | 45 (100 %) | 74 (100 %) | 14 of 14 | 28 of 28 | 11 13 15 17 21 25 27 |
 | ct2 | local modular, 2 nodes | 1 | S0 | 10 (22 %) | 16 (22 %) | 8 of 14 | 16 of 28 | 11 13 15 17 |
 | ct2 | local modular, 2 nodes | 2 | S1 | 18 (40 %) | 32 (43 %) | 12 of 14 | 24 of 28 | 11 13 15 21 25 27 |
-| ct2 | localized, 2 nodes | 1 | L11 L13 L15 L17 | 9 (20 %) | 14 (19 %) | 8 of 14 | 16 of 28 | 11 13 15 17 |
-| ct2 | localized, 2 nodes | 2 | L21 L25 L27 | 6 (13 %) | 6 (8 %) | 6 of 14 | 12 of 28 | 21 25 27 |
+| ct2 | localized (UltraDES), 2 nodes | 1 | LOC(R1‖C1‖E1; R1) LOC(R1‖C1‖E1; C1) LOC(R1‖R2‖C2‖E1_2‖E2; R1) | 9 (20 %) | 28 (38 %) | 9 of 14 | 18 of 28 | 11 13 15 17 |
+| ct2 | localized (UltraDES), 2 nodes | 2 | LOC(R1‖R2‖C2‖E1_2‖E2; R2) LOC(R1‖R2‖C2‖E1_2‖E2; C2) | 9 (20 %) | 25 (34 %) | 12 of 14 | 24 of 28 | 21 25 27 |
 | ct3 | monolithic, 1 node | 1 | Mono | 419 (100 %) | 972 (100 %) | 22 of 22 | 44 of 44 | 11 13 15 17 21 23 25 27 31 35 37 |
 | ct3 | local modular, 2 nodes | 1 | S0 | 10 (2 %) | 16 (2 %) | 8 of 22 | 16 of 44 | 11 13 15 17 |
 | ct3 | local modular, 2 nodes | 2 | S1 | 167 (40 %) | 405 (42 %) | 20 of 22 | 40 of 44 | 11 13 15 21 23 25 27 31 35 37 |
-| ct3 | localized, 3 nodes | 1 | L11 L13 L15 L17 | 16 (4 %) | 60 (6 %) | 13 of 22 | 26 of 44 | 11 13 15 17 |
-| ct3 | localized, 3 nodes | 2 | L21 L23 L25 L27 | 23 (5 %) | 129 (13 %) | 17 of 22 | 34 of 44 | 21 23 25 27 |
-| ct3 | localized, 3 nodes | 3 | L31 L35 L37 | 6 (1 %) | 6 (1 %) | 6 of 22 | 12 of 44 | 31 35 37 |
+| ct3 | localized (UltraDES), 3 nodes | 1 | LOC(R1‖C1‖E1; R1) LOC(R1‖C1‖E1; C1) LOC(R1‖R2‖C2‖R3‖C3‖E1_2‖E2_3‖E2‖E3; R1) | 16 (4 %) | 58 (6 %) | 12 of 22 | 24 of 44 | 11 13 15 17 |
+| ct3 | localized (UltraDES), 3 nodes | 2 | LOC(R1‖R2‖C2‖R3‖C3‖E1_2‖E2_3‖E2‖E3; R2) LOC(R1‖R2‖C2‖R3‖C3‖E1_2‖E2_3‖E2‖E3; C2) | 64 (15 %) | 346 (36 %) | 20 of 22 | 40 of 44 | 21 23 25 27 |
+| ct3 | localized (UltraDES), 3 nodes | 3 | LOC(R1‖R2‖C2‖R3‖C3‖E1_2‖E2_3‖E2‖E3; R3) LOC(R1‖R2‖C2‖R3‖C3‖E1_2‖E2_3‖E2‖E3; C3) | 78 (19 %) | 388 (40 %) | 20 of 22 | 40 of 44 | 31 35 37 |
 | FMS | local modular, 7 nodes | 1 | S0 | 18 (6 %) | 40 (4 %) | 12 of 31 | 20 of 44 | 11 31 33 35 37 39 |
 | FMS | local modular, 7 nodes | 2 | S1 | 18 (6 %) | 40 (4 %) | 12 of 31 | 20 of 44 | 21 31 33 35 37 39 |
 | FMS | local modular, 7 nodes | 3 | S2 | 18 (6 %) | 36 (4 %) | 12 of 31 | 20 of 44 | 31 33 35 37 39 41 |
@@ -22,11 +22,11 @@ Gerado por `scripts/exposure.py` a partir dos cabeçalhos. A participação é s
 | FMS | local modular, 7 nodes | 5 | S4 | 44 (13 %) | 121 (13 %) | 15 of 31 | 22 of 44 | 31 33 35 37 39 61 63 65 |
 | FMS | local modular, 7 nodes | 6 | S5 | 44 (13 %) | 121 (13 %) | 15 of 31 | 22 of 44 | 31 33 35 37 39 61 63 65 |
 | FMS | local modular, 7 nodes | 7 | S6 | 164 (50 %) | 553 (58 %) | 21 of 31 | 28 of 44 | 31 33 35 37 39 61 63 65 71 73 81 |
-| FMS | localized, 8 nodes | 1 | L11 | 2 (1 %) | 3 (0 %) | 3 of 31 | 6 of 44 | 11 |
-| FMS | localized, 8 nodes | 2 | L21 | 2 (1 %) | 3 (0 %) | 3 of 31 | 6 of 44 | 21 |
-| FMS | localized, 8 nodes | 3 | L31 L33 L35 L37 L39 | 15 (5 %) | 37 (4 %) | 18 of 31 | 28 of 44 | 31 33 35 37 39 |
-| FMS | localized, 8 nodes | 4 | L41 | 2 (1 %) | 2 (0 %) | 2 of 31 | 4 of 44 | 41 |
-| FMS | localized, 8 nodes | 5 | L51 L53 | 4 (1 %) | 6 (1 %) | 3 of 31 | 4 of 44 | 51 53 |
-| FMS | localized, 8 nodes | 6 | L61 L63 L65 | 6 (2 %) | 6 (1 %) | 6 of 31 | 8 of 44 | 61 63 65 |
-| FMS | localized, 8 nodes | 7 | L71 L73 | 4 (1 %) | 4 (0 %) | 4 of 31 | 4 of 44 | 71 73 |
-| FMS | localized, 8 nodes | 8 | L81 | 2 (1 %) | 2 (0 %) | 2 of 31 | 2 of 44 | 81 |
+| FMS | localized (UltraDES), 8 nodes | 1 | LOC(C1‖Robot‖E1; C1) | 2 (1 %) | 3 (0 %) | 3 of 31 | 6 of 44 | 11 |
+| FMS | localized (UltraDES), 8 nodes | 2 | LOC(C2‖Robot‖E2; C2) | 2 (1 %) | 3 (0 %) | 3 of 31 | 6 of 44 | 21 |
+| FMS | localized (UltraDES), 8 nodes | 3 | LOC(C1‖Robot‖E1; Robot) LOC(C2‖Robot‖E2; Robot) LOC(Mill‖Robot‖E3; Robot) LOC(Lathe‖Robot‖E4; Robot) LOC(Robot‖AM‖E5; Robot) LOC(Robot‖AM‖E6; Robot) LOC(Robot‖AM‖C3‖PD‖E7‖E8; Robot) | 23 (7 %) | 155 (16 %) | 18 of 31 | 28 of 44 | 31 33 35 37 39 |
+| FMS | localized (UltraDES), 8 nodes | 4 | LOC(Mill‖Robot‖E3; Mill) | 3 (1 %) | 4 (0 %) | 4 of 31 | 8 of 44 | 41 |
+| FMS | localized (UltraDES), 8 nodes | 5 | LOC(Lathe‖Robot‖E4; Lathe) | 3 (1 %) | 7 (1 %) | 7 of 31 | 8 of 44 | 51 53 |
+| FMS | localized (UltraDES), 8 nodes | 6 | LOC(Robot‖AM‖E5; AM) LOC(Robot‖AM‖E6; AM) LOC(Robot‖AM‖C3‖PD‖E7‖E8; AM) | 27 (8 %) | 193 (20 %) | 21 of 31 | 28 of 44 | 61 63 65 |
+| FMS | localized (UltraDES), 8 nodes | 7 | LOC(Robot‖AM‖C3‖PD‖E7‖E8; C3) | 12 (4 %) | 43 (5 %) | 13 of 31 | 14 of 44 | 71 73 |
+| FMS | localized (UltraDES), 8 nodes | 8 | LOC(Robot‖AM‖C3‖PD‖E7‖E8; PD) | 34 (10 %) | 206 (22 %) | 21 of 31 | 28 of 44 | 81 |
