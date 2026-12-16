@@ -11,7 +11,7 @@
 # By hand (start ONLY node0..nodeM, M = DES_SUP_NODES of the scenario):
 #   docker compose --env-file scenarios/ct2-lmod-2.env up node0 node1 node2
 #
-# node0 is the plant; node1..node8 are supervisor nodes. Each container mounts
+# node0 is the plant; node1..node16 are supervisor nodes. Each container mounts
 # only its own identity key (secret "id") and every node's public key ("pubs"),
 # made by scripts/make_keys.py.
 # =============================================================================
@@ -97,6 +97,14 @@ services:
   node6: { <<: *node, hostname: node6, command: ["6"], secrets: [{ source: id_node6, target: id }, pubs] }
   node7: { <<: *node, hostname: node7, command: ["7"], secrets: [{ source: id_node7, target: id }, pubs] }
   node8: { <<: *node, hostname: node8, command: ["8"], secrets: [{ source: id_node8, target: id }, pubs] }
+  node9: { <<: *node, hostname: node9, command: ["9"], secrets: [{ source: id_node9, target: id }, pubs] }
+  node10: { <<: *node, hostname: node10, command: ["10"], secrets: [{ source: id_node10, target: id }, pubs] }
+  node11: { <<: *node, hostname: node11, command: ["11"], secrets: [{ source: id_node11, target: id }, pubs] }
+  node12: { <<: *node, hostname: node12, command: ["12"], secrets: [{ source: id_node12, target: id }, pubs] }
+  node13: { <<: *node, hostname: node13, command: ["13"], secrets: [{ source: id_node13, target: id }, pubs] }
+  node14: { <<: *node, hostname: node14, command: ["14"], secrets: [{ source: id_node14, target: id }, pubs] }
+  node15: { <<: *node, hostname: node15, command: ["15"], secrets: [{ source: id_node15, target: id }, pubs] }
+  node16: { <<: *node, hostname: node16, command: ["16"], secrets: [{ source: id_node16, target: id }, pubs] }
 
 networks:
   cell:
@@ -112,4 +120,12 @@ secrets:
   id_node6: { file: ./secrets/id_node6 }
   id_node7: { file: ./secrets/id_node7 }
   id_node8: { file: ./secrets/id_node8 }
+  id_node9: { file: ./secrets/id_node9 }
+  id_node10: { file: ./secrets/id_node10 }
+  id_node11: { file: ./secrets/id_node11 }
+  id_node12: { file: ./secrets/id_node12 }
+  id_node13: { file: ./secrets/id_node13 }
+  id_node14: { file: ./secrets/id_node14 }
+  id_node15: { file: ./secrets/id_node15 }
+  id_node16: { file: ./secrets/id_node16 }
   pubs:     { file: ./secrets/pubs }

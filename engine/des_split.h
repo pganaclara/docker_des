@@ -159,7 +159,7 @@ static_assert(EVENT_COUNT <= 64, "the alphabets use a 64-bit event mask");
 #endif
 #include "des_transport.h"
 
-#define DES_MAX_NODES   9           // the plant and up to 8 supervisor nodes
+#define DES_MAX_NODES   17          // the plant and up to 16 supervisor nodes
 #define DES_MAX_FACTORS 32
 #define DES_PLANT       0
 #define DES_FAMILY_MONO     0       // the monolithic supervisor

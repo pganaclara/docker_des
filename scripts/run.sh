@@ -35,7 +35,7 @@ for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && over[$v]=${!v}; done
 set -a; source "$scenario"; set +a
 for v in "${!over[@]}"; do export "$v=${over[$v]}"; done
 M=${DES_SUP_NODES:?the scenario does not set DES_SUP_NODES}
-(( M >= 1 && M <= 8 )) || { echo "compose.yaml defines node0..node8: DES_SUP_NODES must be 1..8" >&2; exit 2; }
+(( M >= 1 && M <= 16 )) || { echo "compose.yaml defines node0..node16: DES_SUP_NODES must be 1..16" >&2; exit 2; }
 
 [[ -s secrets/pubs ]] || python3 scripts/make_keys.py secrets
 

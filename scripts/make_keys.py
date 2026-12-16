@@ -1,6 +1,6 @@
 """Identity keys of des_split: one key pair per node.
 
-    python3 scripts/make_keys.py [--curve 256] [--nodes 9] [DIR]
+    python3 scripts/make_keys.py [--curve 256] [--nodes 17] [DIR]
 
 Writes DIR/id_node0 .. DIR/id_node<N-1>, each node's private key (hex), and
 DIR/pubs, every node's public key (x || y, uncompressed, hex), one line per
@@ -69,7 +69,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('dir', nargs='?', default='secrets')
     ap.add_argument('--curve', type=int, default=256, choices=sorted(CURVES))
-    ap.add_argument('--nodes', type=int, default=9, help='the plant and the supervisor nodes (default 9)')
+    ap.add_argument('--nodes', type=int, default=17, help='the plant and the supervisor nodes (default 17)')
     a = ap.parse_args()
     n, G, mul, on_curve = curve(a.curve)
     size = a.curve // 8
