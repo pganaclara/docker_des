@@ -132,6 +132,8 @@ def injective_controller(S, L, agent_events, tries=60):
     if cls is None:
         return None, None
     part = None
+    if S.Size > 5000:                               # a large S_j: a few draws only (each takes long)
+        tries = min(tries, 5)
     for seed in [None] + list(range(tries)):        # the fewest states over seeded draws (reproducible)
         p = refine(S, cls, seed)
         if part is None or len(set(p.values())) < len(set(part.values())):
@@ -157,3 +159,45 @@ def injective_controller(S, L, agent_events, tries=60):
         assert seen_f.setdefault((a, e), b) == b
         assert seen_b.setdefault((b, e), a) == a, f'{L.Name}: {e} not injective'
     return out, part
+
+
+def closed_loop_check(plants, S, ctrls):
+    """The closed loop of a local module, explored state by state: the plant
+    components that share events with S, and the controllers of S as the
+    engine runs them (a controllable event allowed iff every controller that
+    decides it defines it; an event of a controller's alphabet that occurs
+    must be defined there, so that the controller tracks it). It must allow
+    exactly what S allows, in every reachable state. Returns (ok, states, message).
+
+    ctrls: [(automaton, events it decides)].
+    """
+    from collections import deque
+    sE = {str(e) for e in S.Events}
+    pl = [p for p in plants if {str(e) for e in p.Events} & sE]
+    tS = _tab(S)
+    tp = [(_tab(p), {str(e) for e in p.Events}) for p in pl]
+    tc = [(_tab(c), {str(e) for e in c.Events}, set(o)) for c, o in ctrls]
+    events = sorted(sE | set().union(*[a for _, a in tp]))
+    start = (str(S.InitialState), tuple(str(p.InitialState) for p in pl), tuple(str(c.InitialState) for c, _ in ctrls))
+    seen, todo = {start}, deque([start])
+    while todo:
+        s, g, q = todo.popleft()
+        for e in events:
+            if any(e in a and (g[i], e) not in t for i, (t, a) in enumerate(tp)):
+                continue                                   # the plant cannot
+            allowed = all((q[k], e) in t for k, (t, a, o) in enumerate(tc) if e in o)
+            sup = (s, e) in tS
+            if allowed != sup:
+                return False, len(seen), f'{e} at {s}: controllers {allowed}, S {sup}'
+            if not sup:
+                continue
+            for k, (t, a, o) in enumerate(tc):
+                if e in a and (q[k], e) not in t:
+                    return False, len(seen), f'{e} occurs at {s} and controller {k} does not define it'
+            nxt = (tS[(s, e)][0],
+                   tuple(t[(g[i], e)][0] if e in a else g[i] for i, (t, a) in enumerate(tp)),
+                   tuple(t[(q[k], e)][0] if e in a else q[k] for k, (t, a, o) in enumerate(tc)))
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    return True, len(seen), ''

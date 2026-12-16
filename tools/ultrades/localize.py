@@ -52,7 +52,7 @@ from ultrades.automata import (DeterministicFiniteAutomaton, isomorphism, minimi
                                parallel_composition, local_modular_supervisors)
 from System.Collections.Generic import List  # noqa: E402
 from models import PROBLEMS  # noqa: E402
-from injective import injective_controller  # noqa: E402
+from injective import injective_controller, closed_loop_check  # noqa: E402
 
 UD_VERSION = 'UltraDES-Python 0.0.6'
 
@@ -107,7 +107,7 @@ def compose(auts):
     return r
 
 
-def run(problem, budget, out=ENGINE):
+def run(problem, budget, out=ENGINE, local_only=False):
     DeterministicFiniteAutomaton.Multicore = False
     plants, specs, groups, seq = PROBLEMS[problem]()
     names, hdr_lm = header_events(problem)
@@ -134,17 +134,30 @@ def run(problem, budget, out=ENGINE):
         info.append((inj, agent, owned))
         raw.append((str(l.Name), l.Size, converging(l), inj.Size, S.Size))
     t_inj = time.time() - t2
-    # 3. the checks, in UltraDES, on the filtered controllers
+    # 3. the checks, on the filtered controllers. Per local module (always): the closed loop of
+    # its plants and controllers, explored state by state, allows exactly what S_j allows;
+    # with the local modular supervisors nonconflicting (UltraDES checks it in the localization)
+    # this is the monolithic closed loop. Globally, in UltraDES (when the compositions fit):
     t1 = time.time()
-    G = compose(list(plants))
+    by_sup = {}
+    for (inj, agent, owned), (lname, *_rest) in zip(info, raw):
+        by_sup.setdefault(re.match(r'LOC\((.*), \(\w+\)\)$', lname).group(1), []).append((inj, owned))
+    check_m = []
+    for sname, ctrls in by_sup.items():
+        ok, n, msg = closed_loop_check(list(plants), sup[sname], ctrls)
+        assert ok, f'{problem}: module {sname}: {msg}'
+        check_m.append((sname, n))
     mono = monolithic_supervisor(plants, specs)
-    ref = minimize(mono)
-    check_a = bool(isomorphism(minimize(compose([G] + locs)), ref))
-    check_b = bool(isomorphism(minimize(compose([G] + [owner_only(l, set(o), None) for l, _, o in info])), ref))
+    check_a = check_b = None
+    if not local_only:
+        G = compose(list(plants))
+        ref = minimize(mono)
+        check_a = bool(isomorphism(minimize(compose([G] + [l for l, _, _ in info])), ref))
+        check_b = bool(isomorphism(minimize(compose([G] + [owner_only(l, set(o), None) for l, _, o in info])), ref))
+        assert check_a and check_b, f'{problem}: the closed loop differs from the monolithic one (a={check_a}, b={check_b})'
     t_chk = time.time() - t1
-    assert check_a and check_b, f'{problem}: the closed loop differs from the monolithic one (a={check_a}, b={check_b})'
     report = dict(problem=problem, budget=budget, lmod=[s.Size for s in lm], mono=mono.Size, check_a=check_a,
-                  check_b=check_b, t_loc=t_loc, t_chk=t_chk, t_inj=t_inj, raw=raw, plants=plants,
+                  check_b=check_b, check_m=check_m, t_loc=t_loc, t_chk=t_chk, t_inj=t_inj, raw=raw, plants=plants,
                   locs=[(str(l.Name), a, o, l.Size, len(list(l.Transitions))) for l, a, o in info])
     write_header(problem, names, info, plants, out, report)
     return report
@@ -170,8 +183,14 @@ def write_header(problem, names, info, plants, out, rep):
     for name, n, c, ni, ns in rep['raw']:
         w(f'//   {name}: {n} states, {c} converging -> {ni} (S_j {ns})')
     w(f'// Local modular supervisors: {rep["lmod"]} states; monolithic: {rep["mono"]} states.')
-    w('// Checked in UltraDES: minimize(G || controllers) is isomorphic to minimize(monolithic),')
-    w("// with every controller blocking what it does not define, and with each deciding only its agent's events.")
+    w('// Checked per local module S_j: the closed loop of its plants and its filtered controllers, explored')
+    w('// state by state (each controllable event allowed iff all controllers deciding it define it), allows')
+    w('// exactly what S_j allows: ' + ', '.join(f'{n} states' for _, n in rep['check_m']) + '.')
+    if rep['check_a'] is not None:
+        w('// Checked in UltraDES: minimize(G || controllers) is isomorphic to minimize(monolithic),')
+        w("// with every controller blocking what it does not define, and with each deciding only its agent's events.")
+    else:
+        w('// (The global check in UltraDES was not run: the compositions do not fit in memory.)')
     w('// Included by engine/des_split.h after supervisor_data_<problem>.h.')
     w('#pragma once')
     w('')
@@ -233,12 +252,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('problems', nargs='*', default=['cluster_tool_2', 'cluster_tool_3', 'fms'])
     ap.add_argument('--budget', type=int, default=100000)
+    ap.add_argument('--local-only', action='store_true',
+                    help='only the checks per local module (the global compositions of UltraDES do not fit in memory)')
     a = ap.parse_args()
     for p in a.problems:
-        r = run(p, a.budget)
+        r = run(p, a.budget, local_only=a.local_only)
         tot = sum(x[3] for x in r['locs'])
         print(f'== {p}: {len(r["locs"])} controllers, {tot} states (local modular {sum(r["lmod"])}, monolithic {r["mono"]});'
-              f' localized in {r["t_loc"]:.1f} s; UltraDES checks (a) {r["check_a"]}, (b) {r["check_b"]} in {r["t_chk"]:.1f} s')
+              f' localized in {r["t_loc"]:.1f} s; checks per module {r["check_m"]}, UltraDES (a) {r["check_a"]},'
+              f' (b) {r["check_b"]} in {r["t_chk"]:.1f} s')
         print(f'   filter (every event injective) in {r["t_inj"]:.1f} s; UltraDES -> filtered:')
         for name, n, c, ni, ns in r['raw']:
             print(f'   {name:45s} {n:>5} states ({c} converging) -> {ni:>5} (S_j {ns})')

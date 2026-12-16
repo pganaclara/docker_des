@@ -16,6 +16,9 @@
 //   LOC(Sup(R1||R2||C2||R3||C3||E1_2||E2_3||E2||E3), (R3)): 42 states, 6 converging -> 153 (S_j 167)
 //   LOC(Sup(R1||R2||C2||R3||C3||E1_2||E2_3||E2||E3), (C3)): 36 states, 4 converging -> 152 (S_j 167)
 // Local modular supervisors: [10, 167] states; monolithic: 419 states.
+// Checked per local module S_j: the closed loop of its plants and its filtered controllers, explored
+// state by state (each controllable event allowed iff all controllers deciding it define it), allows
+// exactly what S_j allows: 10 states, 167 states.
 // Checked in UltraDES: minimize(G || controllers) is isomorphic to minimize(monolithic),
 // with every controller blocking what it does not define, and with each deciding only its agent's events.
 // Included by engine/des_split.h after supervisor_data_<problem>.h.

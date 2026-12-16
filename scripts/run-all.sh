@@ -4,7 +4,7 @@
 # =============================================================================
 #   scripts/run-all.sh                 base: ct2, ct3, FMS; monolithic, local modular, localized
 #   scripts/run-all.sh plants          one container per plant component, its plant (encrypted) and controllers in it:
-#                                      ct2, ct3, FMS (DES_PLANTS_IN_NODES=1, timers DES_UNCTRL_MS)
+#                                      ct2, ct3, ct4, FMS (DES_PLANTS_IN_NODES=1, timers DES_UNCTRL_MS)
 #   scripts/run-all.sh options         changed rows only; every node told every event
 #   scripts/run-all.sh scale           the localized controllers on 1 node .. one node per controller
 #   scripts/run-all.sh dualcore        two cores per plant unit (DES_CORES=2, two CPUs per container)
@@ -26,7 +26,7 @@ group=${1:-base}
 case $group in
   base) list=(ct2-mono-1 ct2-lmod-2 ct2-loc-2 ct3-mono-1 ct3-lmod-2 ct3-loc-3 fms-lmod-7 fms-loc-8
               ct2-loc-2-priv ct3-loc-3-priv fms-loc-8-priv) ;;
-  plants) list=(ct2-loc-pl-4 ct3-loc-pl-6 fms-loc-pl-8) ;;
+  plants) list=(ct2-loc-pl-4 ct3-loc-pl-6 ct4-loc-pl-8 fms-loc-pl-8) ;;
   options) list=(ct2-loc-2-chg ct2-loc-2-all ct3-loc-3-chg ct3-loc-3-all fms-loc-8-chg fms-loc-8-all) ;;
   scale) list=(ct2-loc-1 ct2-loc-2 ct2-loc-5 ct3-loc-1 ct3-loc-3 ct3-loc-7
               fms-loc-1 fms-loc-2 fms-loc-4 fms-loc-8 fms-loc-16) ;;
