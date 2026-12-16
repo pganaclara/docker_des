@@ -14,7 +14,12 @@ it): cluster_tool_2, cluster_tool_3 and fms by default.
     supervisor S_j and per component (agent) of the plant whose controllable
     events S_j disables: LOC(S_j, agent). budget bounds the search of the
     reduction (with 0 or -1 nothing is reduced).
- 2. UltraDES checks the result. With G the composition of the plants and S
+ 2. The filter (injective.py) splits the states of each controller, never
+    merging, until every event is injective, as the method of PHE-SCT needs
+    (an event only moves the cells). It reads the groups from the product of
+    the controller with its local modular supervisor S_j (UltraDES) and ends,
+    at worst, at S_j itself.
+ 3. UltraDES checks the filtered controllers. With G the composition of the plants and S
     the monolithic supervisor (UltraDES):
       (a) minimize(G || LOC_1 || ... || LOC_k) is isomorphic to minimize(S): the
           controllers, each blocking whatever it does not define, give the
@@ -27,7 +32,7 @@ it): cluster_tool_2, cluster_tool_3 and fms by default.
     defines every event of its alphabet that occurs (it tracks the plant), and
     that each controllable event is allowed iff every controller of its agent
     that has it allows it: what the encrypted engine needs.
- 3. Writes engine/supervisor_loc_<problem>.h: the controllers in the SupDesc
+ 4. Writes engine/supervisor_loc_<problem>.h: the controllers in the SupDesc
     format of the headers, the events each decides (its agent's controllable
     events in its alphabet), its agent, and the components of the plant.
 
@@ -47,6 +52,7 @@ from ultrades.automata import (DeterministicFiniteAutomaton, isomorphism, minimi
                                parallel_composition, local_modular_supervisors)
 from System.Collections.Generic import List  # noqa: E402
 from models import PROBLEMS  # noqa: E402
+from injective import injective_controller  # noqa: E402
 
 UD_VERSION = 'UltraDES-Python 0.0.6'
 
@@ -86,6 +92,14 @@ def owner_only(loc, owned, events):
     return dfa(trans, loc.InitialState, str(loc.Name) + '_owner')
 
 
+def converging(a):
+    """Number of (event, state) entered from two or more states: 0 iff every event is injective."""
+    into = {}
+    for t in a.Transitions:
+        into.setdefault((str(t.Trigger), str(t.Destination)), set()).add(str(t.Origin))
+    return sum(1 for v in into.values() if len(v) > 1)
+
+
 def compose(auts):
     r = auts[0]
     for a in auts[1:]:
@@ -106,13 +120,21 @@ def run(problem, budget, out=ENGINE):
     t_loc = time.time() - t0
     comp = {str(p.Name): {str(e) for e in p.Events} for p in plants}
     ctrl = {str(e) for p in plants for e in p.Events if e.IsControllable}
-    info = []
+    # 2. the filter: every event of every controller injective (injective.py)
+    t2 = time.time()
+    sup = {str(s.Name): s for s in lm}
+    info, raw = [], []
     for l in locs:
         agent = re.search(r'\((\w+)\)\)?\s*$', str(l.Name)).group(1)
-        alpha = {str(e) for e in l.Events}
+        S = sup[re.match(r'LOC\((.*), \(\w+\)\)$', str(l.Name)).group(1)]
+        inj, _ = injective_controller(S, l, comp[agent])
+        assert inj is not None, f'{l.Name} is not a quotient of {S.Name}'
+        alpha = {str(e) for e in inj.Events}
         owned = sorted(comp[agent] & ctrl & alpha, key=names.index)
-        info.append((l, agent, owned))
-    # 2. the checks, in UltraDES
+        info.append((inj, agent, owned))
+        raw.append((str(l.Name), l.Size, converging(l), inj.Size, S.Size))
+    t_inj = time.time() - t2
+    # 3. the checks, in UltraDES, on the filtered controllers
     t1 = time.time()
     G = compose(list(plants))
     mono = monolithic_supervisor(plants, specs)
@@ -122,7 +144,7 @@ def run(problem, budget, out=ENGINE):
     t_chk = time.time() - t1
     assert check_a and check_b, f'{problem}: the closed loop differs from the monolithic one (a={check_a}, b={check_b})'
     report = dict(problem=problem, budget=budget, lmod=[s.Size for s in lm], mono=mono.Size, check_a=check_a,
-                  check_b=check_b, t_loc=t_loc, t_chk=t_chk, plants=plants,
+                  check_b=check_b, t_loc=t_loc, t_chk=t_chk, t_inj=t_inj, raw=raw, plants=plants,
                   locs=[(str(l.Name), a, o, l.Size, len(list(l.Transitions))) for l, a, o in info])
     write_header(problem, names, info, plants, out, report)
     return report
@@ -142,6 +164,11 @@ def write_header(problem, names, info, plants, out, rep):
     w(f'// LocalModularLocalizedSupervisor(plants, specifications, {rep["budget"]}), Multicore off.')
     w('// One controller per local modular supervisor and agent (component of the plant);')
     w("// each decides its agent's controllable events in its alphabet.")
+    w('// Then filtered (tools/ultrades/injective.py): the states of each controller split, never merged,')
+    w('// until every event is injective, so that an event only moves the cells (no homomorphic sum).')
+    w('// UltraDES (states, converging (event, state) pairs) -> filtered states, of S_j:')
+    for name, n, c, ni, ns in rep['raw']:
+        w(f'//   {name}: {n} states, {c} converging -> {ni} (S_j {ns})')
     w(f'// Local modular supervisors: {rep["lmod"]} states; monolithic: {rep["mono"]} states.')
     w('// Checked in UltraDES: minimize(G || controllers) is isomorphic to minimize(monolithic),')
     w("// with every controller blocking what it does not define, and with each deciding only its agent's events.")
@@ -212,6 +239,9 @@ def main():
         tot = sum(x[3] for x in r['locs'])
         print(f'== {p}: {len(r["locs"])} controllers, {tot} states (local modular {sum(r["lmod"])}, monolithic {r["mono"]});'
               f' localized in {r["t_loc"]:.1f} s; UltraDES checks (a) {r["check_a"]}, (b) {r["check_b"]} in {r["t_chk"]:.1f} s')
+        print(f'   filter (every event injective) in {r["t_inj"]:.1f} s; UltraDES -> filtered:')
+        for name, n, c, ni, ns in r['raw']:
+            print(f'   {name:45s} {n:>5} states ({c} converging) -> {ni:>5} (S_j {ns})')
         for name, agent, owned, n, nt in r['locs']:
             print(f'   {name:45s} {agent:6s} {n:>4} states {nt:>4} transitions  decides {" ".join(owned)}')
 

@@ -5,6 +5,14 @@
 // LocalModularLocalizedSupervisor(plants, specifications, 100000), Multicore off.
 // One controller per local modular supervisor and agent (component of the plant);
 // each decides its agent's controllable events in its alphabet.
+// Then filtered (tools/ultrades/injective.py): the states of each controller split, never merged,
+// until every event is injective, so that an event only moves the cells (no homomorphic sum).
+// UltraDES (states, converging (event, state) pairs) -> filtered states, of S_j:
+//   LOC(Sup(R1||C1||E1), (R1)): 3 states, 0 converging -> 3 (S_j 10)
+//   LOC(Sup(R1||C1||E1), (C1)): 3 states, 0 converging -> 3 (S_j 10)
+//   LOC(Sup(R1||R2||C2||E1_2||E2), (R1)): 3 states, 1 converging -> 4 (S_j 18)
+//   LOC(Sup(R1||R2||C2||E1_2||E2), (R2)): 5 states, 0 converging -> 5 (S_j 18)
+//   LOC(Sup(R1||R2||C2||E1_2||E2), (C2)): 4 states, 1 converging -> 8 (S_j 18)
 // Local modular supervisors: [10, 18] states; monolithic: 45 states.
 // Checked in UltraDES: minimize(G || controllers) is isomorphic to minimize(monolithic),
 // with every controller blocking what it does not define, and with each deciding only its agent's events.
@@ -16,39 +24,39 @@
 #define LOC_MULTI 1                    // LOC_DECIDES: a mask of events per controller
 static const char* const LOC_AGENT_NAMES[] = {"R1", "C1", "R2", "C2"};
 
-// LOC(Sup(R1||C1||E1), (R1)): agent R1, decides ['11', '13', '15'], 3 states, 12 transitions, alphabet ['11', '12', '13', '14', '15', '16', '18']
+// INJ(LOC(Sup(R1||C1||E1), (R1))): agent R1, decides ['11', '13', '15'], 3 states, 12 transitions, alphabet ['11', '12', '13', '14', '15', '16', '18']
 static const int8_t loc0_init[] PROGMEM = {1, 0, 0};
 static const int8_t loc0_enable[] PROGMEM = {1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 static const uint16_t loc0_tcnt[] PROGMEM = {1, 1, 3, 3, 1, 1, 0, 2, 0, 0, 0, 0, 0, 0};
 static const int16_t loc0_trans[] PROGMEM = {0, 0, 0, 2, 0, 1, 1, 2, 2, 0, 0, 2, 1, 0, 2, 1, 1, 0, 0, 0, 0, 2, 2, 1};
 static const char LOC_0_NAME[] PROGMEM = "LR10";
 
-// LOC(Sup(R1||C1||E1), (C1)): agent C1, decides ['17'], 3 states, 4 transitions, alphabet ['12', '15', '17', '18']
+// INJ(LOC(Sup(R1||C1||E1), (C1))): agent C1, decides ['17'], 3 states, 4 transitions, alphabet ['12', '15', '17', '18']
 static const int8_t loc1_init[] PROGMEM = {1, 0, 0};
 static const int8_t loc1_enable[] PROGMEM = {1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 static const uint16_t loc1_tcnt[] PROGMEM = {0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0};
 static const int16_t loc1_trans[] PROGMEM = {0, 1, 2, 0, 1, 1, 1, 2};
 static const char LOC_1_NAME[] PROGMEM = "LC11";
 
-// LOC(Sup(R1||R2||C2||E1_2||E2), (R1)): agent R1, decides ['11', '13', '15'], 3 states, 12 transitions, alphabet ['11', '12', '13', '14', '15', '16', '24']
-static const int8_t loc2_init[] PROGMEM = {1, 0, 0};
-static const int8_t loc2_enable[] PROGMEM = {1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+// INJ(LOC(Sup(R1||R2||C2||E1_2||E2), (R1))): agent R1, decides ['11', '13', '15'], 4 states, 12 transitions, alphabet ['11', '12', '13', '14', '15', '16', '24']
+static const int8_t loc2_init[] PROGMEM = {1, 0, 0, 0};
+static const int8_t loc2_enable[] PROGMEM = {1, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 static const uint16_t loc2_tcnt[] PROGMEM = {3, 3, 1, 1, 1, 1, 0, 0, 0, 0, 2, 0, 0, 0};
-static const int16_t loc2_trans[] PROGMEM = {0, 2, 1, 1, 2, 0, 0, 2, 1, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0, 2, 0, 1, 2, 1};
+static const int16_t loc2_trans[] PROGMEM = {0, 2, 1, 3, 2, 0, 0, 2, 2, 0, 3, 1, 1, 0, 0, 0, 0, 0, 0, 2, 0, 3, 2, 1};
 static const char LOC_2_NAME[] PROGMEM = "LR12";
 
-// LOC(Sup(R1||R2||C2||E1_2||E2), (R2)): agent R2, decides ['21', '25'], 5 states, 9 transitions, alphabet ['14', '15', '16', '21', '22', '24', '25', '27', '28']
+// INJ(LOC(Sup(R1||R2||C2||E1_2||E2), (R2))): agent R2, decides ['21', '25'], 5 states, 9 transitions, alphabet ['14', '15', '16', '21', '22', '24', '25', '27', '28']
 static const int8_t loc3_init[] PROGMEM = {1, 0, 0, 0, 0};
 static const int8_t loc3_enable[] PROGMEM = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0};
 static const uint16_t loc3_tcnt[] PROGMEM = {0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1};
 static const int16_t loc3_trans[] PROGMEM = {4, 0, 0, 4, 4, 1, 1, 1, 1, 3, 1, 4, 2, 1, 3, 0, 0, 2};
 static const char LOC_3_NAME[] PROGMEM = "LR23";
 
-// LOC(Sup(R1||R2||C2||E1_2||E2), (C2)): agent C2, decides ['27'], 4 states, 16 transitions, alphabet ['11', '12', '13', '16', '21', '22', '27', '28']
-static const int8_t loc4_init[] PROGMEM = {1, 0, 0, 0};
-static const int8_t loc4_enable[] PROGMEM = {1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0};
-static const uint16_t loc4_tcnt[] PROGMEM = {4, 4, 1, 0, 0, 1, 0, 0, 2, 2, 0, 0, 1, 1};
-static const int16_t loc4_trans[] PROGMEM = {0, 2, 1, 1, 2, 0, 3, 3, 0, 2, 1, 1, 2, 0, 3, 3, 3, 0, 0, 2, 0, 2, 2, 0, 0, 1, 2, 1, 1, 1, 1, 3};
+// INJ(LOC(Sup(R1||R2||C2||E1_2||E2), (C2))): agent C2, decides ['27'], 8 states, 24 transitions, alphabet ['11', '12', '13', '16', '21', '22', '25', '27', '28']
+static const int8_t loc4_init[] PROGMEM = {1, 0, 0, 0, 0, 0, 0, 0};
+static const int8_t loc4_enable[] PROGMEM = {1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0};
+static const uint16_t loc4_tcnt[] PROGMEM = {6, 6, 1, 0, 0, 1, 0, 0, 2, 2, 0, 2, 2, 2};
+static const int16_t loc4_trans[] PROGMEM = {0, 2, 1, 4, 2, 0, 3, 6, 5, 1, 7, 3, 0, 2, 1, 5, 2, 0, 3, 7, 4, 1, 6, 3, 7, 0, 0, 2, 0, 2, 2, 0, 0, 1, 2, 4, 3, 7, 6, 3, 1, 5, 4, 1, 1, 6, 5, 3};
 static const char LOC_4_NAME[] PROGMEM = "LC24";
 
 // plant component R1: 4 states, alphabet ['11', '12', '13', '14', '15', '16']
@@ -86,9 +94,9 @@ static const SupDesc PLANT_SUPS[] = {
 static const SupDesc LOC_SUPS[] = {
     { LOC_0_NAME, 3, loc0_init, loc0_enable, loc0_tcnt, loc0_trans },
     { LOC_1_NAME, 3, loc1_init, loc1_enable, loc1_tcnt, loc1_trans },
-    { LOC_2_NAME, 3, loc2_init, loc2_enable, loc2_tcnt, loc2_trans },
+    { LOC_2_NAME, 4, loc2_init, loc2_enable, loc2_tcnt, loc2_trans },
     { LOC_3_NAME, 5, loc3_init, loc3_enable, loc3_tcnt, loc3_trans },
-    { LOC_4_NAME, 4, loc4_init, loc4_enable, loc4_tcnt, loc4_trans },
+    { LOC_4_NAME, 8, loc4_init, loc4_enable, loc4_tcnt, loc4_trans },
 };
 // The events each controller decides (bit = index into EVENT_NAMES) and its agent.
 static const uint64_t LOC_DECIDES[] = {0x0000000000000015ULL, 0x0000000000000040ULL, 0x0000000000000015ULL, 0x0000000000000900ULL, 0x0000000000001000ULL};

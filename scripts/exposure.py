@@ -60,7 +60,7 @@ def locs(problem, names):
     """The UltraDES controllers of the LOC header: (name, states, transitions, alphabet, agent, decides)."""
     t = open(os.path.join(ENGINE, f'supervisor_loc_{problem}.h')).read()
     out = []
-    for m in re.finditer(r"// (LOC\(.*?\)): agent (\w+), decides \[([^\]]*)\], (\d+) states, (\d+) transitions, alphabet \[([^\]]*)\]", t):
+    for m in re.finditer(r"// (?:INJ\()?(LOC\(.*?\))\)?: agent (\w+), decides \[([^\]]*)\], (\d+) states, (\d+) transitions, alphabet \[([^\]]*)\]", t):
         dec = re.findall(r"'([^']+)'", m.group(3))
         alpha = set(re.findall(r"'([^']+)'", m.group(6)))
         out.append((m.group(1), int(m.group(4)), int(m.group(5)), alpha, m.group(2), dec))
