@@ -13,6 +13,7 @@
 \newcommand{\Enc}{\mathrm{Enc}}
 \newcommand{\oplusc}{\boxplus}
 \newcommand{\bigoplusc}{\mathop{\boxplus}\nolimits}
+\newcommand{\INJ}{\mathrm{INJ}}
 \newcommand{\LOC}{\mathrm{LOC}}
 \newtheorem{proposition}{Proposition}
 \newtheorem{lemma}{Lemma}
@@ -54,7 +55,7 @@ In~\cite{goncalves2026tase}, the monolithic supervisor of a production system is
 
 This paper resolves L1--L8, except for active attacks, which remain detected afterwards by an audit. Two ideas from SCT are combined with the encrypted execution. Local modular control~\cite{queiroz2000modular} replaces the monolithic supervisor by one supervisor per specification over its local plant, and supervisor localization~\cite{cai2010localization} breaks each of them into local controllers that can be deployed with the components of the plant. We use the localized local modular supervisors computed by the UltraDES library~\cite{alves2017ultrades}: one controller per local modular supervisor and per component whose events it controls. They have few states, but their events are not injective, so the permutation of~\cite{goncalves2026tase} does not apply. The contributions are:
 \begin{enumerate}
-\item a completion for any deterministic controller: the cells an event merges are added, the states it leaves over take the cells of the states it enters without leaving, and the deficit is filled with fresh encryptions of zero; with injective events it is a permutation, as in~\cite{goncalves2026tase} (L1);
+\item an injective filter on the localized controllers of UltraDES: their states are split, never merged, until every event is injective, so that the completion and the permutation of~\cite{goncalves2026tase} apply unchanged and a step only moves cells (L1);
 \item the localized local modular supervisors of three benchmarks, computed and checked with UltraDES: the closed loop with the plant is isomorphic to that of the monolithic supervisor (L1, L2);
 \item a protocol for a plant and $M$ supervisor nodes in which each node shares the key of its cells with the plant only, keeps with every cell its part of the decryption so that a step needs no scalar multiplication at the node, learns only the events of its own alphabet, re-randomizes its cells at every event and does the same work whatever the event; the plant tests the rows of each node in parallel, the records are chained at every step and signed every $K$ steps, and the encryptions of zero are topped up between events (L3--L7);
 \item an implementation in containers and an evaluation with repeated runs on the two- and three-cluster tools and a flexible manufacturing system, including frame loss, runs of 1000 events, audits, and measurements of what memory reads and timing reveal, compared with the two boards of~\cite{goncalves2026tase} (L5, L8).
@@ -134,38 +135,32 @@ Flexible manufacturing & 45,504 & 7 supervisors, 327 & 16 controllers, 106 state
 
 Table~\ref{tab:size} gives the sizes. UltraDES was run with a single core, so that the result is the same at every run, and with a bound of $10^5$ on the search of its reduction; with no bound, nothing is reduced. Of the 28 controllers, 12 have converging events, with deficits of up to 19 states.
 
-\subsection{Encrypting a controller whose events converge}\label{sec:completion}
+\subsection{Keeping every event injective}\label{sec:completion}
 
-A controller $A$ with states $\{1,\dots,n\}$ is encrypted as in~\cite{goncalves2026tase}: its one-hot state vector $x$ becomes $c[q]=\Enc_Y(x[q])$. In a localized controller two states may go to the same state with the same event, so $\mathbf{B}_\sigma$ may have a row with two ones and a row with none; then the next state is not a permutation of the cells.
+The encryption of~\cite{goncalves2026tase} turns the one-hot state vector $x$ of a supervisor into cells $c[q]=\Enc_Y(x[q])$ and updates them by \emph{moving} the cells: the completion (Definition~4 there) adds artificial transitions that reverse the existing ones and closes them with self-loops, so that every event becomes a permutation $\mathbf{B}^c_\sigma$ of the states (Lemma~2 there). This needs every event to be injective, $\delta(q_1,\sigma)=\delta(q_2,\sigma)\Rightarrow q_1=q_2$ (Lemma~1 there), which every local modular supervisor $S_j$ satisfies, since it is a sub-automaton of $G_j\|E_j$ in which every event labels at most one transition of each component. A localized controller does not: the localization merges states of $S_j$, and two merged states may go with one event to the same cell. Of the 28 controllers UltraDES gives for the three benchmarks, 12 have such converging transitions. Updating them would take a homomorphic sum of the converging cells, which changes the algorithm, its cost and its privacy analysis. We keep the method of~\cite{goncalves2026tase} unchanged and filter the controllers instead.
 
-\begin{definition}[Merging completion]\label{def:merge}
-For an event $\sigma$ of $A$, let $\mathrm{In}(q)=\{p:\delta_A(p,\sigma)=q\}$, $\mathrm{Dom}$ the states where $\sigma$ is defined and $\mathrm{Img}$ the states it enters. Let $\ell_1<\dots<\ell_a$ be the states of $\mathrm{Dom}\setminus\mathrm{Img}$ (left and not entered) and $b_1<\dots<b_{b}$ those of $\mathrm{Img}\setminus\mathrm{Dom}$ (entered and not left). The next encrypted state is
-\begin{equation}\label{eq:merge}
-c'[q]=\begin{cases}
-\bigoplusc_{p\in\mathrm{In}(q)} c[p], & q\in\mathrm{Img},\\
-c[b_i], & q=\ell_i,\ i\le b,\\
-\Enc_Y(0)\ \text{(fresh)}, & q=\ell_i,\ i>b,\\
-c[q], & \text{otherwise}.
-\end{cases}
-\end{equation}
+\begin{definition}[Injective filter]\label{def:inj}
+Let $\LOC_{j,i}$ be the quotient of $S_j$ by the partition $\pi$ of its states that UltraDES computed. The filtered controller $\INJ_{j,i}$ is the quotient of $S_j$ by a partition $\pi'$ finer than $\pi$ such that, for every event $\sigma$ and every block $X$ of $\pi'$, (i) the states of $X$ at which $\sigma$ is defined all go to one block, and (ii) the states of $X$ entered by $\sigma$ are all entered from one block. $\pi'$ is obtained from $\pi$ by splitting, never merging: a block that violates (i) or (ii) for some $\sigma$ is split according to the blocks its states go to (or come from), and the states at which $\sigma$ is undefined stay in one of the parts. Its alphabet is that of $\hat G_i$ together with the events that move between two different blocks.
 \end{definition}
 
-Since $|\mathrm{Dom}|\ge|\mathrm{Img}|$, $a\ge b$, and the \emph{deficit} $a-b=|\mathrm{Dom}|-|\mathrm{Img}|$ is the number of fresh encryptions of zero; it is zero if and only if $\sigma$ is injective, and then~\eqref{eq:merge} is a permutation of the cells that swaps the states left with the states entered, as the completion of~\cite{goncalves2026tase}.
+The splitting ends, at worst, at the partition into single states, which satisfies (i) and (ii) because $S_j$ is deterministic and injective. Which block is split first, and which part keeps the states at which $\sigma$ is undefined, change the result; we take the smallest of 60 seeded draws (5 for the four- and five-cluster tools), so that the result is reproducible.
 
-\begin{lemma}\label{lem:merge}
-If $c$ encrypts the one-hot vector of a state $q^*$ at which $\sigma$ is defined, then $c'$ in~\eqref{eq:merge} encrypts the one-hot vector of $\delta_A(q^*,\sigma)$.
+\begin{lemma}\label{lem:inj}
+$\INJ_{j,i}$ is deterministic, every one of its events is injective, and it is a localized controller of $S_j$ for $\hat G_i$: with the plant, the $\INJ_{j,i}$ of all $j$ and $i$ have the closed loop of the monolithic supervisor, and each defines every event of its alphabet that occurs.
 \end{lemma}
-\textit{Proof:} The cells of the states outside $\mathrm{Dom}$ encrypt 0, since $q^*\in\mathrm{Dom}$; so do the cells copied in the second and fourth cases, and the fresh ones. A sum in the first case encrypts 1 if and only if $q^*\in\mathrm{In}(q)$, that is, $q=\delta_A(q^*,\sigma)$, and 0 otherwise, since it adds bits of which at most one is 1.\hfill$\blacksquare$
+\textit{Proof:} (i) makes the quotient deterministic and (ii) makes every event injective between blocks. A block of $\pi'$ is contained in a block of $\pi$, whose states are control consistent for $\hat G_i$; so the blocks of $\pi'$ are control consistent, and, with (i), $\pi'$ is a control congruence. The quotient of $S_j$ by a control congruence is a localized controller~\cite{cai2010localization}; the closed loop then follows as in Proposition~\ref{prop:loc}.\hfill$\blacksquare$
+
+The conclusion is checked again on the filtered controllers: for every local module, the closed loop of its plants and its $\INJ_{j,i}$, explored state by state with every controllable event allowed if and only if every controller that decides it defines it, allows exactly what $S_j$ allows; and, for the two- and three-cluster tools and the FMS, also in UltraDES, with checks (a) and (b) of Section~\ref{sec:loc}. Since every event of $\INJ_{j,i}$ is injective, its encryption and update are those of~\cite{goncalves2026tase} without change: the completion makes every event a permutation of the cells, and a step only moves them.
 
 \begin{proposition}\label{prop:enc}
-Let every $\LOC_{j,i}$ be encrypted and updated by~\eqref{eq:merge} for the events of its alphabet. After every string of the closed loop, every encrypted vector encrypts the one-hot vector of the current state of its controller, and the decision of an event $\alpha\in\Sigma_{c,i}$, the zero tests of $\bigoplusc_{q:\,\delta_{\LOC_{j,i}}(q,\alpha)!}c_{j,i}[q]$ over the controllers of $\hat G_i$ that have $\alpha$, is the decision of the monolithic supervisor.
+Let every $\INJ_{j,i}$ be encrypted and updated by the completion of~\cite{goncalves2026tase} for the events of its alphabet. After every string of the closed loop, every encrypted vector encrypts the one-hot vector of the current state of its controller, and the decision of an event $\alpha\in\Sigma_{c,i}$, the zero tests of $\bigoplusc_{q:\,\delta_{\INJ_{j,i}}(q,\alpha)!}c_{j,i}[q]$ over the controllers of $\hat G_i$ that have $\alpha$, is the decision of the monolithic supervisor.
 \end{proposition}
-\textit{Proof:} By induction on the string. In the closed loop an event of the alphabet of a controller occurs only at a state where the controller defines it (Proposition~\ref{prop:loc}), so Lemma~\ref{lem:merge} applies; events outside the alphabet leave the vector unchanged, as they leave the controller. Each sum encrypts 1 if and only if $\alpha$ is defined at the current state of its controller, which, by Proposition~\ref{prop:loc}, gives the decision of the monolithic supervisor.\hfill$\blacksquare$
+\textit{Proof:} By induction on the string. By Lemma~\ref{lem:inj}, an event of the alphabet of a controller occurs only at a state where the controller defines it, and there the permutation of~\cite{goncalves2026tase} (its Lemma~2) moves the 1 to the next state; events outside the alphabet leave the vector unchanged. Each sum encrypts 1 if and only if $\alpha$ is defined at the current state of its controller, which, by Lemma~\ref{lem:inj}, gives the decision of the monolithic supervisor.\hfill$\blacksquare$
 
-As in~\cite{goncalves2026tase}, an event outside the closed loop may break the tracking: an artificial transition, or here a fresh zero, can then be taken by the true state.
+As in~\cite{goncalves2026tase}, an event outside the closed loop may break the tracking: an artificial transition can then be taken by the true state.
 
 \begin{example}\label{ex:enc}
-On the curve of~\cite{goncalves2026tase}, $y^2=x^3+2x+2$ over $\mathbb{F}_{11}$ with $P=(1,4)$ of order 9, let the plant share be $k_0=1$ and the node share $k_1=2$, so that $Y=3P$. $\LOC_1$ of Example~\ref{ex:loc} starts at $A$: $c=(c[A],c[B])=((2P,7P),(6P,\mathcal{O}))$, with random numbers 2 and 6. At $\beta_1$, $\mathrm{Dom}=\{A\}$ and $\mathrm{Img}=\{B\}$, so~\eqref{eq:merge} swaps the cells: $c'=((6P,\mathcal{O}),(2P,7P))$. The decision of $\alpha_1$ sums the cells of the states that define it, here $c'[A]$, with a fresh encryption of zero $(2P,6P)$: $(8P,6P)$. The node sends $D=(9-2)\,8P=2P$, and the plant tests $6P+2P+(9-1)\,8P=72P=\mathcal{O}$: $\alpha_1$ is disabled at state 3, as in $S$.\hfill$\lhd$
+On the curve of~\cite{goncalves2026tase}, $y^2=x^3+2x+2$ over $\mathbb{F}_{11}$ with $P=(1,4)$ of order 9, let the plant share be $k_0=1$ and the node share $k_1=2$, so that $Y=3P$. The events of $\LOC_1$ of Example~\ref{ex:loc} are injective, so the filter leaves it as it is, $\INJ_1=\LOC_1$. It starts at $A$: $c=(c[A],c[B])=((2P,7P),(6P,\mathcal{O}))$, with random numbers 2 and 6. At $\beta_1$, which goes from $A$ to $B$, the completion adds $B\xrightarrow{\beta_1}A$ and the cells swap: $c'=((6P,\mathcal{O}),(2P,7P))$. The decision of $\alpha_1$ sums the cells of the states that define it, here $c'[A]$, with a fresh encryption of zero $(2P,6P)$: $(8P,6P)$. The node sends $D=(9-2)\,8P=2P$, and the plant tests $6P+2P+(9-1)\,8P=72P=\mathcal{O}$: $\alpha_1$ is disabled at state 3, as in $S$.\hfill$\lhd$
 \end{example}
 
 \section{The Protocol}\label{sec:protocol}
@@ -196,7 +191,7 @@ Fig.~\ref{fig:arch} shows the nodes. The supervisor node $j$ holds one or more l
 At boot, every node draws its share $k_j$ and publishes $Y_j=k_jP$ with a Schnorr proof; the plant draws $k_0$. The cells of node $j$ are encrypted under $Y_0+Y_j$, so that each row of node $j$ is decrypted by node $j$ and the plant only: no node can decrypt a cell alone, and the supervisor nodes together cannot decrypt any cell without $k_0$. The frames between the plant and node $j$ are encrypted with AES-256-GCM under session keys derived from $k_0k_jP$ and from the digest of every node's published key.
 
 \subsection{Partial decryptions computed in advance}
-The part of node $j$ in the decryption of a row $(U,V)$ is $D=(N-k_j)U$, which is linear in $U$. Node $j$ therefore keeps, with every cell $c=(U_c,V_c)$ and with every encryption of zero of its stock, the point $W_c=(N-k_j)U_c$, computed when the cell is made; cells move, merge and are re-randomized together with their $W$. The $D$ of a row is then the sum of the $W$ of its cells, and a step needs no scalar multiplication at the node. $W_c$ gives a reader of the node's memory nothing that $k_j$ and $U_c$, which are there too, do not give.
+The part of node $j$ in the decryption of a row $(U,V)$ is $D=(N-k_j)U$, which is linear in $U$. Node $j$ therefore keeps, with every cell $c=(U_c,V_c)$ and with every encryption of zero of its stock, the point $W_c=(N-k_j)U_c$, computed when the cell is made; cells move and are re-randomized together with their $W$. The $D$ of a row is then the sum of the $W$ of its cells, and a step needs no scalar multiplication at the node. $W_c$ gives a reader of the node's memory nothing that $k_j$ and $U_c$, which are there too, do not give.
 
 \subsection{Events}
 The event reaches node $j$ as the index of $\sigma$, or a code $\bot$ if $\sigma$ is not in the alphabet of its controllers (\emph{local events}), XOR the first two bytes of $\mathrm{HMAC}(K_{j,t},\text{``event''})$~\cite{rfc2104}, after which both sides replace $K_{j,t}$ by $K_{j,t+1}=\mathrm{HMAC}(K_{j,t},\text{``next''})$. $K_{j,1}$ is derived from $e_jk_0P$, where $e_j$ is an ephemeral key of node $j$, published as $E_j=e_jP$ and erased once $K_{j,1}$ is made. Every node receives one frame per step, of the same size, whatever the event.
@@ -204,7 +199,7 @@ The event reaches node $j$ as the index of $\sigma$, or a code $\bot$ if $\sigma
 \subsection{A step}
 After the plant fires $\sigma$, every node $j$ in parallel:
 \begin{enumerate}
-\item decrypts the code; if it is $\sigma$, updates the vector of every controller with $\sigma$ in its alphabet by~\eqref{eq:merge}, taking the deficit from its stock;
+\item decrypts the code; if it is $\sigma$, moves the cells of every controller with $\sigma$ in its alphabet by the permutation of $\sigma$ (Section~\ref{sec:completion});
 \item with \emph{constant work}, adds dummy points until it has done as many point additions as for the event that costs the most;
 \item with \emph{re-randomization}, adds a fresh encryption of zero to every cell;
 \item sends, for every event its controllers decide, one row $(U,V)=\bigoplusc_{q:\,\delta(q,\alpha)!}c[q]\oplusc \Enc_Y(0)$ with $D_j=\sum W$, one per frame;
@@ -213,7 +208,7 @@ After the plant fires $\sigma$, every node $j$ in parallel:
 The unit of node $j$ tests each of its rows as it arrives, $V+D_j+(N-k_0)U=\mathcal{O}$, and the units work in parallel. The plant checks every $h_t$ against what it sent and received, every signature it receives, and fires the next event once every node is recorded and ready. A lost row is asked for again after twice the gap at which the rows of that node arrive, plus 300\,ms; a lost event frame is sent again with the same bytes.
 
 \subsection{Encryptions of zero: a stock that is topped up}
-Every node needs, per step, one encryption of zero per row, the largest deficit of an event over its controllers, and, with re-randomization, one per cell, each with its $W$. They are drawn from a seed-derived key $z_t$ that moves on with a hash ratchet as soon as the bundle of step $t$ is drawn. At boot a node draws the bundles of the first steps; between events it tops the stock up again, so a run has no end; a step whose bundle is missing draws it on the spot. The plant draws none.
+Every node needs, per step, one encryption of zero per row and, with re-randomization, one per cell, each with its $W$; moving the cells needs none. They are drawn from a seed-derived key $z_t$ that moves on with a hash ratchet as soon as the bundle of step $t$ is drawn. At boot a node draws the bundles of the first steps; between events it tops the stock up again, so a run has no end; a step whose bundle is missing draws it on the spot. The plant draws none.
 
 \subsection{Audit}
 Every supervisor node commits at boot to its tables and to a seed from which it derives its share, its ephemeral key, its initial cells and $z_0$, and erases the seed once the initial state is encrypted. The plant records the frames. An auditor given the seed of node $j$ opens the commitment, replays node $j$ with the frames the plant sent it, compares every row the node sent, recomputes the chain and checks the signatures. A signature on $h_t$ commits the node to every step up to $t$; a deviation is undeniable once a later record is signed, and a missing signature where one is due is itself a deviation.

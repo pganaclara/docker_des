@@ -5,8 +5,10 @@ supervisório parcialmente homomórfico das duas placas do
 [PHE-SCT](https://github.com/lacsed/PHE-SCT) (até o commit `8214c5b`) foi
 levado a **um nó planta e M nós supervisores**, um container cada, com os
 **supervisores modulares locais localizados** gerados pelo UltraDES: um
-controlador pequeno por supervisor modular local e por componente (agente) cujos
-eventos ele controla, instalado no nó desse componente.
+controlador por supervisor modular local e por componente (agente) cujos
+eventos ele controla, **filtrado para que todo evento seja injetivo** (o método
+do PHE-SCT e do artigo da T-ASE só move células), instalado no container desse
+componente junto com o próprio componente da planta, cifrado.
 
 As versões anteriores estão no histórico do ramo (`git log`): o protocolo 7
 (commits `e5768e8`, `1d9f6f5`: candidatos para toda transição, chave N-de-N) e o
@@ -20,22 +22,35 @@ motor `des_distributed` do `esp32_crypto` (até `c35c80c`), usado na dissertaç�
                  rede Docker "cell" (bridge) ─ UDP multicast 239.192.7.1:5079
    ┌──────────────┬────────────────┬────────────────┬─────┬────────────────┐
    │ node0        │ node1          │ node2          │ ... │ nodeM          │
-   │ PLANTA       │ agente 1       │ agente 2       │     │ agente M       │
-   │ eventos,     │ LOC_{j,i} do   │ LOC_{j,i} do   │     │                │
-   │ decisões;    │ seu componente │ seu componente │     │                │
+   │ COORDENADOR  │ componente R1  │ componente C1  │     │ componente Cn  │
+   │ dispara os   │ R1, cifrado    │ C1, cifrado    │     │                │
+   │ controláveis;│ + INJ_{j,R1}   │ + INJ_{j,C1}   │     │                │
+   │ temporizador │   cifrados     │   cifrados     │     │                │
+   │ dos não ctrl;│                │                │     │                │
    │ 1 unidade/nó │                │                │     │                │
    │ parcela k_0  │ parcela k_1    │ parcela k_2    │     │ parcela k_M    │
    └──────────────┴────────────────┴────────────────┴─────┴────────────────┘
-     as células do nó j cifradas sob (k_0 + k_j) G: só a planta e o nó j juntos
-     estrela: todo quadro vai da planta a um nó ou volta (AES-256-GCM, 1400 bytes)
+     as células do nó j cifradas sob (k_0 + k_j) G: só o coordenador e o nó j juntos
+     estrela: todo quadro vai do coordenador a um nó ou volta (AES-256-GCM, 1400 bytes)
 ```
+
+Com `DES_PLANTS_IN_NODES=1` (os cenários `*-loc-pl-*`), **um container por
+componente da planta**: o nó do componente `G_i` guarda o próprio `G_i`, cifrado
+como um controlador (uma linha por evento dele, que diz se o evento é possível),
+e os controladores `INJ_{j,i}` do agente `G_i`. O node0 vira o **coordenador**:
+guarda a parcela `k_0`, testa as linhas e, pelas decisões cifradas da planta e
+dos controladores, sabe o que pode acontecer; os modelos da planta em claro
+ficam nele só como oráculo (para conferir as decisões). Sem essa opção, o
+node0 é a planta em claro e os nós guardam só controladores (o arranjo das
+duas placas).
 
 | PHE-SCT (duas placas) | aqui |
 |---|---|
 | uma placa supervisor com o monolítico | M nós, cada um com os controladores localizados de um ou mais componentes (ou, para comparar, o monolítico ou os modulares locais) |
 | chave dividida entre as duas placas | a chave das células do nó j dividida entre a planta e o nó j |
 | a placa supervisor recebe todo evento | o nó j recebe o evento só se está no alfabeto dos seus controladores; senão, "nenhum" (o mesmo quadro) |
-| o evento move as células: permutação quando injetivo; quando converge, o `move_all` já soma as células e sorteia Enc(0) no passo (nunca exercitado com o monolítico) | a mesma regra, exercitada pelos localizados; os Enc(0) do déficit vêm do estoque |
+| o evento move as células: uma permutação (todo evento do monolítico é injetivo) | o mesmo: os controladores localizados são filtrados até todo evento ser injetivo (seção 2), e o passo só move células (déficit 0) |
+| a planta em claro, na placa da planta | cada componente da planta, cifrado, no container dos seus controladores; o coordenador dispara os controláveis e um temporizador faz acontecer os não controláveis |
 | uma linha por evento controlável | uma linha por controlador e evento que ele decide |
 | a placa supervisor faz D = -k_1 U a cada linha | o nó guarda W = -k_j U com cada célula: D é uma soma, sem multiplicação no passo |
 | a placa da planta testa as linhas | uma unidade (thread) da planta por nó, em paralelo; opcionalmente duas (`DES_CORES=2`) |
@@ -44,7 +59,7 @@ motor `des_distributed` do `esp32_crypto` (até `c35c80c`), usado na dissertaç�
 | células só se movem: duas leituras se casam | re-randomização opcional de toda célula a cada passo |
 | — | trabalho constante opcional: as mesmas somas de pontos qualquer que seja o evento |
 
-## 2. Os controladores localizados (`tools/ultrades/`)
+## 2. Os controladores localizados e filtrados (`tools/ultrades/`)
 
 Os controladores localizados são **gerados pelo UltraDES** (UltraDES-Python
 0.0.6, a versão do notebook do PHE-SCT), nada é localizado à mão:
@@ -52,37 +67,52 @@ Os controladores localizados são **gerados pelo UltraDES** (UltraDES-Python
 ```bash
 tools/ultrades/run.sh                 # instala o .NET 8 e o UltraDES na primeira vez
 tools/ultrades/run.sh fms --budget 100000
+tools/ultrades/run.sh cluster_tool_4 --budget 10000 --local-only
 ```
 
 `tools/ultrades/localize.py`:
 
 1. monta as plantas e especificações de `tools/ultrades/models.py` (cópia literal
-   da célula 4 do notebook `generator_ultrades.ipynb` do PHE-SCT);
+   da célula 4 do notebook `generator_ultrades.ipynb` do PHE-SCT, mais o ct5 e o ct6);
 2. chama `LocalModularLocalizedSupervisor(plantas, especificações, orçamento)`
    do UltraDES, com `Multicore = False` (o resultado sai igual a cada execução)
-   e orçamento de busca 100 000 (sem limite, nada é reduzido): um `LOC(S_j; G_i)`
-   por supervisor modular local `S_j` e por agente `G_i` cujos eventos
-   controláveis ele desabilita em algum estado;
-3. **verifica no próprio UltraDES** que `minimize(G || LOC_1 || ... || LOC_k)` é
-   isomorfo a `minimize(S)` (o monolítico): (a) com cada controlador bloqueando o
-   que não define e (b) com cada controlador completado por laços nos eventos do
-   seu alfabeto que ele não decide — ou seja, a malha fechada é a do monolítico
-   e nenhum controlador precisa seguir um evento que não define;
-4. escreve `engine/supervisor_loc_<problema>.h`: os controladores no formato
+   e orçamento de busca 100 000 (10 000 no ct4 e no ct5, onde 100 000 não
+   terminou em 70 min): um `LOC(S_j; G_i)` por supervisor modular local `S_j` e
+   por agente `G_i` cujos eventos controláveis ele desabilita em algum estado;
+3. **filtra** cada controlador (`tools/ultrades/injective.py`): o método só move
+   células, o que exige todo evento injetivo (dois estados nunca vão ao mesmo
+   estado com o mesmo evento: Lema 1, Definição 4 e Lema 2 do artigo da T-ASE).
+   Os `S_j` satisfazem isso; a localização junta estados e quebra a
+   injetividade em 12 dos 28 controladores de ct2, ct3 e FMS. O filtro não mexe
+   no UltraDES nem no que ele calculou: lê, do produto de `S_j` com o
+   controlador, quais estados de `S_j` cada estado do controlador agrupa, e
+   **separa** esses grupos (nunca junta) até que, para todo evento, os estados
+   de um grupo vão a um só grupo (determinismo) e venham de um só grupo
+   (injetividade). No pior caso volta a `S_j`. Uma partição mais fina de uma
+   cobertura de controle continua sendo uma, então o resultado ainda é um
+   controlador localizado de `S_j`. A ordem das separações muda o resultado;
+   fica o menor de 60 sorteios com semente (5 quando `S_j` passa de 5 000
+   estados), reprodutível;
+4. **verifica** os controladores filtrados: por módulo (sempre), a malha
+   fechada das plantas do módulo com os seus controladores, explorada estado a
+   estado (cada evento controlável permitido sse todo controlador que o decide o
+   define), permite exatamente o que `S_j` permite; com os módulos não
+   conflitantes (o UltraDES confere na localização), é a malha do monolítico.
+   E, quando as composições cabem na memória (ct2, ct3, FMS), também **no
+   próprio UltraDES**: `minimize(G || INJ_1 || ... || INJ_k)` isomorfo a
+   `minimize(S)` (a) com cada controlador bloqueando o que não define e (b) com
+   cada controlador completado por laços nos eventos que não decide;
+5. escreve `engine/supervisor_loc_<problema>.h`: os controladores no formato
    `SupDesc`, os eventos que cada um decide (`LOC_DECIDES`), o agente de cada um
    e os componentes da planta.
 
-`tools/check/` (Python puro) só confere os cabeçalhos de novo, independentemente.
+`tools/ultrades/make_header.py` (`run.sh --header cluster_tool_5`) faz o
+`supervisor_data_<problema>.h` rodando as células 5, 6, 6b e 7 do notebook
+(para o ct5, que o PHE-SCT não tem).
 
-| problema | monolítico | modular local | localizado (UltraDES) | nós por agente | tempo do UltraDES |
-|---|---|---|---|---|---|
-| ct2 | 45 | 10 + 18 | 5 controladores, 18 estados | 2 (clusters) | 0,1 s |
-| ct3 | 419 | 10 + 167 | 7 controladores, 158 estados | 3 (clusters) | 45,6 s |
-| FMS | 45 504 | 327 (7 supervisores) | 16 controladores, 106 estados | 8 (máquinas) | 129,9 s |
+CT5_TABLE
 
-Dos 28 controladores, 12 têm eventos que convergem, com déficits de até 19.
-
-## 3. Chaves e inicialização
+## 3. Chaves e inicialização## 3. Chaves e inicialização
 
 1. Cada nó sorteia a sua parcela `k_i` (os nós supervisores a derivam de uma
    semente secreta, para a auditoria) e difunde `KEY`: `Y_i = k_i G`, uma prova
@@ -109,8 +139,9 @@ Dos 28 controladores, 12 têm eventos que convergem, com déficits de até 19.
 | `NACK` | planta → nó | as linhas que faltam (depois de 2 × o intervalo entre linhas + 300 ms) |
 
 O nó, ao receber `STEP(k)`: decifra o código; se for um evento do seu
-alfabeto, atualiza o vetor de cada controlador que o tem (soma das células que
-convergem, células "de volta", Enc(0) do estoque para o déficit); com trabalho
+alfabeto, move as células de cada controlador que o tem pela permutação do
+evento (a completion do PHE-SCT: cada estado que o evento deixa sem entrar
+recebe a célula de um estado em que ele entra sem sair); com trabalho
 constante, completa com somas fictícias até o máximo do nó; com
 re-randomização, soma um Enc(0) a toda célula; manda as linhas, uma por
 quadro, e o registro. A unidade do nó j na planta (uma thread com a sua cópia
@@ -119,8 +150,8 @@ e confere as assinaturas; as unidades trabalham em paralelo. Com
 `DES_CORES=2`, cada unidade tem duas threads.
 
 **D pré-calculado**: cada célula e cada Enc(0) do estoque carregam
-`W = -k_j U`, calculado quando são feitos; quando as células se movem, se somam
-ou são re-randomizadas, os `W` acompanham. O `D_j` de uma linha é a soma dos `W`:
+`W = -k_j U`, calculado quando são feitos; quando as células se movem ou são
+re-randomizadas, os `W` acompanham. O `D_j` de uma linha é a soma dos `W`:
 o nó não faz nenhuma multiplicação escalar no passo.
 
 **Assinatura a cada K passos**: o registro é encadeado a cada passo; a
@@ -135,11 +166,28 @@ mas a contagem de quadros revela à rede quais nós o evento tocou.
 **Eventos para todos** (`DES_LOCAL_EVENTS=0`): todo nó recebe todo evento, como
 a placa supervisor do PHE-SCT. Serve para comparar.
 
+**Planta nos nós e temporizadores** (`DES_PLANTS_IN_NODES=1`,
+`DES_UNCTRL_MS`): cada componente da planta é um fator cifrado no nó do seu
+agente, com uma linha por evento dele (controlável ou não) que diz se o evento
+é possível no estado atual do componente. O coordenador fica sabendo, pelas
+linhas da planta e dos controladores, o que pode acontecer, sem a planta em
+claro. Ele dispara os eventos **controláveis** (permitidos pelos controladores
+e possíveis na planta). Um evento **não controlável** que as linhas dizem
+possível começa um **temporizador** no instante em que foi mandado o evento
+que o tornou possível (o início da operação da máquina) e acontece
+`DES_UNCTRL_MS` depois; um que deixa de ser possível tem o temporizador
+cancelado. Para que o não controlável não espere, o coordenador segura um
+controlável quando um temporizador venceria antes de o passo dele terminar
+(pela média dos passos até ali). Um não controlável é **atrasado** quando, ao
+vencer o temporizador, os supervisores ainda estavam no evento anterior; o
+resumo conta quantos e o atraso máximo. Os cenários `*-loc-pl-*` usam 200 ms
+(500 ms no ct4 e no ct5, onde um passo é mais longo), de 3 a 10 vezes o tempo
+de um passo.
+
 ## 5. O estoque de Enc(0)
 
-Por passo, o nó j precisa de um Enc(0) por linha, do maior déficit de um evento
-nos seus controladores e, com re-randomização, de um por célula, cada um com o
-seu `W`. Os do passo k
+Por passo, o nó j precisa de um Enc(0) por linha e, com re-randomização, de um
+por célula, cada um com o seu `W`; mover as células não gasta nenhum. Os do passo k
 vêm de `z_k`, com `z_{k+1} = HMAC(z_k, "next")` assim que o pacote do passo k
 fica pronto. No boot o nó sorteia os pacotes dos primeiros `DES_POOL_STEPS`
 passos (0 = a execução toda); entre eventos repõe o estoque até ter de novo

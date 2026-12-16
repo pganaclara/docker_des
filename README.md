@@ -2,22 +2,29 @@
 
 O protocolo das duas placas do [PHE-SCT](https://github.com/lacsed/PHE-SCT) —
 supervisor com o estado sempre cifrado em EC-ElGamal, chave dividida entre a
-placa do supervisor e a da planta — levado a **um nó planta e M nós
-supervisores**, um container cada, com os **supervisores modulares locais
-localizados gerados pelo UltraDES**: um controlador pequeno por supervisor
-modular local e por componente cujos eventos ele controla, instalado no nó
-desse componente.
+placa do supervisor e a da planta — levado a **um coordenador e M nós**, um
+container cada, com os **supervisores modulares locais localizados gerados pelo
+UltraDES**: um controlador por supervisor modular local e por componente cujos
+eventos ele controla, instalado no container desse componente, **junto com o
+próprio componente da planta, também cifrado**.
 
 - **o PHE-SCT atual** (até `8214c5b`): a planta manda o evento a cada nó, cifrado
   por uma catraca de hash a partir de uma chave efêmera; no evento as células
   se movem (permutação); uma linha de decisão por evento controlável; os
   Enc(0) num estoque sorteado no boot; NACK depois de duas vezes o intervalo
   entre linhas;
-- **eventos que convergem** (o que acontece nos controladores localizados): a
-  regra é a do `move_all` do PHE-SCT, que já somava as células que se juntam e
-  dava Enc(0) novos aos estados que sobram, mas que nunca era exercitada porque
-  o monolítico é injetivo; aqui ela é usada de fato, e os Enc(0) do déficit vêm
-  do estoque em vez de serem sorteados durante o passo;
+- **todo evento injetivo, como o método exige**: a localização junta estados e
+  faz eventos convergirem (dois estados indo ao mesmo estado com o mesmo
+  evento), o que quebra a permutação (Lema 1 / Definição 4 / Lema 2 do artigo
+  da T-ASE). Um filtro (`tools/ultrades/injective.py`) pega o resultado do
+  UltraDES e **separa** estados (nunca junta) até todo evento ser injetivo; a
+  malha fechada é conferida de novo (por módulo e no UltraDES). O passo só move
+  células, sem nenhuma soma homomórfica;
+- **um container por componente da planta** (`DES_PLANTS_IN_NODES=1`): cada
+  componente, cifrado, com os seus controladores; o coordenador (node0) dispara
+  os eventos **controláveis** e cada **não controlável** acontece por um
+  **temporizador** (`DES_UNCTRL_MS`, o tempo da operação) depois do passo que o
+  tornou possível;
 - **a chave das células do nó j dividida entre a planta e o nó j**: nenhum nó
   decifra sozinho, nem os nós supervisores juntos;
 - **eventos locais**: um nó só fica sabendo dos eventos dos seus controladores;
@@ -161,6 +168,7 @@ constrói a imagem e roda cada cenário; tudo fica em `results/<data>-<grupo>/`,
 com `tabela.md` no fim.
 
 ```bash
+scripts/run-all.sh plants        # um container por componente da planta, temporizadores
 scripts/run-all.sh options       # linhas alteradas; eventos para todos
 scripts/run-all.sh scale         # os localizados em 1 a 16 nós
 scripts/run-all.sh dualcore      # duas threads por unidade da planta
@@ -183,6 +191,7 @@ tools/ultrades/run.sh                                  # refaz os localizados co
 
 | cenário | o que é |
 |---|---|
+| `{ct2,ct3,ct4,fms}-loc-pl-*` (e `ct5-loc-pl-10`) | **um container por componente da planta**, com ele (cifrado) e os seus controladores; planejador de 200 eventos, temporizador dos não controláveis |
 | `{ct2,ct3}-mono-1` | o monolítico num nó: o protocolo das duas placas |
 | `ct2-lmod-2`, `ct3-lmod-2`, `fms-lmod-7` | os modulares locais, um por nó |
 | `ct2-loc-2`, `ct3-loc-3`, `fms-loc-8` | os localizados, um nó por cluster / máquina |
@@ -214,6 +223,8 @@ tools/ultrades/run.sh                                  # refaz os localizados co
 | `DES_LOSS_PCT` | `0` | porcentagem dos quadros recebidos descartada |
 | `DES_AUDIT` | `0` | `1`: a planta grava a transcrição e o `des_audit` confere cada nó |
 | `DES_DUMP` | `0` | `1`: cada nó imprime uma impressão das suas células (teste de leituras) |
+| `DES_PLANTS_IN_NODES` | `0` | `1`: cada componente da planta, cifrado, no nó dos seus controladores; o node0 vira coordenador |
+| `DES_UNCTRL_MS` | `0` | > 0: o coordenador dispara só os controláveis; um não controlável acontece tantos ms depois do passo que o tornou possível |
 
 ## Estrutura
 
@@ -221,7 +232,8 @@ tools/ultrades/run.sh                                  # refaz os localizados co
 docker_des/
 ├── engine/      des_split.h (o protocolo), des_transport.h, os cabeçalhos dos supervisores
 │                e os supervisor_loc_*.h gerados; UPSTREAM.md diz de onde vem cada um
-├── tools/       ultrades/ (run.sh, localize.py, models.py: localização e verificação no UltraDES),
+├── tools/       ultrades/ (run.sh, localize.py, injective.py, models.py, make_header.py: localização
+│                no UltraDES, filtro injetivo, verificação; o notebook do PHE-SCT),
 │                check/ (conferência independente em Python puro)
 ├── src/         des_container_main.cpp (um nó), des_audit.cpp (o auditor)
 ├── scenarios/   os cenários
