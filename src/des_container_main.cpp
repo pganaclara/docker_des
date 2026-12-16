@@ -33,6 +33,8 @@
 //   DES_CONSTWORK      1: the same point additions at every step, whatever the event
 //   DES_CHANGED_ROWS   1: only the rows of the controllers the event moved (fewer rows; shows more)
 //   DES_LOCAL_EVENTS   1 (default): a node is told only the events of its own alphabet
+//   DES_SIGN_EVERY     a node signs its record every so many steps, and at boot and at the end (default 10;
+//                      1: every step); the hash chain is checked by the plant at every step
 //   DES_DUMP           1: a node prints a fingerprint of its cells after every step (a test)
 //   DES_NODE_MAP       the node of each factor, e.g. "1,1,2,2,3,3,4" (default: contiguous blocks)
 //   DES_STEPS          0: the trace of the header; N: the planner draws N steps
@@ -178,10 +180,14 @@ static void emulate(uint64_t t0, uint32_t target_us) {
 static void emu_op(int what, int n, uint64_t t0) {
     double ms = 0;
     switch (what) {
-    case EMU_ROW:   ms = g_emu_row_ms + 2.0 * (n > 1 ? n - 1 : 0) * g_emu_addj_ms; break;
+    // A node's cell is three points (U, V and W = -k_j U), so a row, a merge
+    // and a re-randomization add three points per cell, and the fixed part of
+    // a row and of a cell, measured on the boards for two points, is taken 1.5
+    // times (a conservative choice: the normalizations grow, the frame does not).
+    case EMU_ROW:   ms = 1.5 * g_emu_row_ms + 3.0 * (n > 1 ? n - 1 : 0) * g_emu_addj_ms; break;
     case EMU_ZT:    ms = g_emu_zt_ms; break;
-    case EMU_MERGE: ms = g_emu_rr_ms + 2.0 * (n > 2 ? n - 2 : 0) * g_emu_addj_ms; break;
-    case EMU_RR:    ms = g_emu_rr_ms; break;
+    case EMU_MERGE: ms = 1.5 * g_emu_rr_ms + 3.0 * (n > 2 ? n - 2 : 0) * g_emu_addj_ms; break;
+    case EMU_RR:    ms = 1.5 * g_emu_rr_ms; break;
     }
     if (ms > 0) emulate(t0, (uint32_t)(ms * 1000.0 + 0.5));
 }
@@ -276,11 +282,11 @@ static void print_result(int code) {
         printf("\"decisions\":\"%s\",\"checked\":%d,\"failed\":%d,\"decisions_checked\":%d,"
                "\"step_ms\":{\"mean\":%.3f,\"sd\":%.3f,\"min\":%.3f,\"max\":%.3f},"
                "\"first_ms\":%.3f,\"zt_ms\":%.3f,\"event_ms\":%.3f,\"rows_tested\":%u,\"clear_us\":%.3f,"
-               "\"records\":%u,",
+               "\"records\":%u,\"signed\":%u,",
                p_fail ? "FAIL" : "PASS", p_pass + p_fail, p_fail, p_checked,
                st_total.mean(), st_total.sd(), st_total.n ? st_total.lo : 0.0, st_total.hi,
                st_first.mean(), st_zt.mean(), p_steps ? (double)p_t_run / p_steps : 0.0,
-               (unsigned)p_rows_tested, p_clear_us, (unsigned)p_records);
+               (unsigned)p_rows_tested, p_clear_us, (unsigned)p_records, (unsigned)p_signed);
     } else if (g_keys_done || s_c.size()) {
         int st = 0; for (int f : my_factors()) st += g_F[f].n;
         printf("\"held\":[");
@@ -326,6 +332,7 @@ int main(int argc, char** argv) {
     dep.constwork = env_u32("DES_CONSTWORK", 0) != 0;
     dep.changed_rows = env_u32("DES_CHANGED_ROWS", 0) != 0;
     dep.local_events = env_u32("DES_LOCAL_EVENTS", 1) != 0;
+    dep.sign_every = env_u32("DES_SIGN_EVERY", 10);
     g_dump = env_u32("DES_DUMP", 0) != 0;
     if (dep.family < 0) { fprintf(stderr, "DES_FAMILY must be MONO, LMOD, LMOD_RED or LOC\n"); return 3; }
     if (const char* m = getenv("DES_NODE_MAP"); m && *m) {

@@ -78,10 +78,11 @@ def summarize(run):
             problems.append(f'{plant["records"]} signed records checked, '
                             f'{(plant["steps"] + 1) * (plant["nodes"] - 1)} expected')
         # The boot of a supervisor node on the boards: its initial cells and
-        # its stock, each an encryption (two multiplications); the nodes in parallel.
+        # its stock, each an encryption and its W (three multiplications); the nodes in parallel.
         for k, r in sups.items():
             if r and 'cells' in r:
-                boot[f'node{k}_s'] = (r['cells'] + r['items_boot']) * 2 * MUL_MS / 1000
+                # an encryption and its W = -k_j U: three multiplications
+                boot[f'node{k}_s'] = (r['cells'] + r['items_boot']) * 3 * MUL_MS / 1000
                 boot[f'node{k}_here_s'] = (r['init_ms'] + r['pool_ms']) / 1000
         b = [v for k, v in boot.items() if not k.endswith('here_s')]
         h = [v for k, v in boot.items() if k.endswith('here_s')]

@@ -180,6 +180,7 @@ struct DesDeploy {
     bool     constwork;              // the same work at every step, whatever the event
     bool     changed_rows;           // only the rows of the controllers the event moved
     bool     local_events;           // a node is told only the events of its own alphabet
+    uint32_t sign_every;             // a node signs its record every so many steps (and at boot and at the end)
 };
 
 // The identity keys (hex), from the platform: this node's private key, and
@@ -632,6 +633,26 @@ static int cell_combine(const uint8_t* const* cells, int cnt, bool sub, uint8_t 
     mbedtls_ecp_point_free(&P); mbedtls_ecp_point_free(&T);
     return ret;
 }
+// A supervisor node keeps, with every cell (U, V) and every encryption of zero
+// of its stock, the point W = -k_j U, its part of the decryption, made when the
+// cell is made. As D is linear in U, the D of a row is then the sum of the W of
+// its cells: the step needs no scalar multiplication. W adds nothing a reader
+// of the node's memory could not compute: k_j and U are there too.
+#define CW (CELL_RAW + PT_RAW)
+// out = the sum of the points at ptrs[i] + off (cnt of them).
+static int pts_sum(const uint8_t* const* ptrs, int cnt, size_t off, uint8_t out[PT_RAW]) {
+    mbedtls_ecp_point S, P, T;
+    mbedtls_ecp_point_init(&S); mbedtls_ecp_point_init(&P); mbedtls_ecp_point_init(&T);
+    int ret = mbedtls_ecp_set_zero(&S);
+    for (int i = 0; i < cnt && ret == 0; ++i) {
+        ret = pt_from_raw(ptrs[i] + off, &P);
+        if (ret == 0) ret = pt_add(&T, &S, &P);
+        if (ret == 0) swap_pt(&S, &T);
+    }
+    if (ret == 0) ret = pt_to_raw(&S, out);
+    mbedtls_ecp_point_free(&S); mbedtls_ecp_point_free(&P); mbedtls_ecp_point_free(&T);
+    return ret;
+}
 CR_FN int cr_sum(const uint8_t* const* cells, int cnt, uint8_t out[CELL_RAW]) {
     return cell_combine(cells, cnt, false, out);
 }
@@ -930,6 +951,11 @@ static bool build_tables() {
     return true;
 }
 static int total_steps() { return g_dep.steps ? (int)g_dep.steps : SIM_SEQ_LEN; }
+// The steps whose record a node signs: the boot, every sign_every steps, the last.
+static bool sign_due(uint32_t k) {
+    uint32_t K = g_dep.sign_every ? g_dep.sign_every : 1;
+    return k == 0 || k % K == 0 || k == (uint32_t)total_steps();
+}
 // The rows node j sends at step k after event e (k = 0: the boot).
 static void step_rows(int j, uint32_t k, int e, std::vector<int>& out) {
     out.clear();
@@ -945,7 +971,7 @@ static uint32_t config_fingerprint() {
     mix(0x5350u + 10);                              // protocol version 10
     mix(DES_CURVE); mix((uint32_t)NN); mix((uint32_t)g_dep.family);
     mix(g_dep.steps); mix(g_dep.seed);
-    mix(g_dep.rerand); mix(g_dep.constwork); mix(g_dep.changed_rows); mix(g_dep.local_events);
+    mix(g_dep.rerand); mix(g_dep.constwork); mix(g_dep.changed_rows); mix(g_dep.local_events); mix(g_dep.sign_every);
     mix(EVENT_COUNT); mix((uint32_t)g_ctrl); mix((uint32_t)(g_ctrl >> 32));
     for (const Factor& f : g_F) {
         mix((uint32_t)f.n); mix((uint32_t)f.node); mix((uint32_t)f.decides);
@@ -1256,7 +1282,7 @@ static std::atomic<int>     p_done{0};       // rows tested this step, by the un
 static int      p_expect = 0;
 static int8_t   p_dec[EVENT_COUNT];          // 1 allowed, 0 not
 static std::vector<int> p_q, p_qref, p_qpl;  // the oracle: states in clear
-static uint32_t p_records = 0, p_t_progress = 0;
+static uint32_t p_records = 0, p_signed = 0, p_t_progress = 0;   // records checked; of them, signatures verified
 static int      p_pass = 0, p_fail = 0, p_checked = 0;
 static uint64_t p_t0 = 0, p_zt_us = 0, p_first_us = 0;
 static std::atomic<uint64_t> p_zt_us_units{0};
@@ -1458,6 +1484,13 @@ static void check_record(int j) {
     if (nd.recorded || nd.sign_k != p_k) return;                   // not here yet
     if (!nd.sig_queued) {
         if (memcmp(nd.sign, g_chain[j], 32) != 0) { halt("a supervisor node signed a record that differs from what the plant exchanged"); return; }
+        bool signed_ = false;
+        for (int i = 0; i < SIG_BYTES; ++i) signed_ |= nd.sign[32 + i] != 0;
+        if (!signed_) {
+            if (sign_due(p_k)) { halt("a supervisor node did not sign a record it had to sign"); return; }
+            nd.recorded = true; ++p_records;                      // the hash chain, checked: signed later
+            return;
+        }
         nd.sig_queued = true;
         unit_push(j, Job{-1});
         return;
@@ -1465,7 +1498,7 @@ static void check_record(int j) {
     int v = nd.sig_result.load();
     if (v == 0) return;
     if (v != 1) { halt("a supervisor node's signature of the step is wrong"); return; }
-    nd.recorded = true; ++p_records;
+    nd.recorded = true; ++p_records; ++p_signed;
     char h[65], sg[2 * SIG_BYTES + 1];
     hex_out(nd.sign, 32, h); hex_out(nd.sign + 32, SIG_BYTES, sg);
     DES_LOG("[audit] %d %u %s %s\n", j, (unsigned)p_k, h, sg);
@@ -1650,8 +1683,8 @@ static void print_summary() {
     DES_LOG("  frames      : %u sent, %u received, %u resent, %u NACKs sent, "
             "%u failed authentication\n", (unsigned)g_tx, (unsigned)g_rx,
             (unsigned)g_resent, (unsigned)g_nacks, (unsigned)g_auth_bad);
-    DES_LOG("  audit       : %u steps signed by the supervisor nodes and checked (the [audit] lines)\n",
-            (unsigned)p_records);
+    DES_LOG("  audit       : %u records of the supervisor nodes checked, %u of them signed and verified"
+            " (the [audit] lines)\n", (unsigned)p_records, (unsigned)p_signed);
     DES_LOG("============================================\n");
 }
 
@@ -1769,14 +1802,16 @@ static size_t bundle_items() {
 static void stock_one(int where) {               // 0 boot, 1 idle, 2 in a step
     uint64_t t0 = des_micros();
     if (s_stock.empty() || s_stock.back().made == bundle_items()) {
-        Bundle b; b.k = s_zk_k; b.z.assign(bundle_items() * CELL_RAW, 0); b.made = 0;
+        Bundle b; b.k = s_zk_k; b.z.assign(bundle_items() * CW, 0); b.made = 0;
         s_stock.push_back(b);
     }
     Bundle& b = s_stock.back();
     size_t i = b.made, R = (size_t)my_nrows(), D = (size_t)g_node_deficit[g_me];
     const char* tag = i < R ? "dz" : i < R + D ? "z0" : "rr";
     uint32_t idx = (uint32_t)(i < R ? i : i < R + D ? i - R : i - R - D);
-    if (cr_enc_det(0, s_zk, tag, b.k, idx, &b.z[i * CELL_RAW])) { halt("encryption of zero failed"); return; }
+    if (cr_enc_det(0, s_zk, tag, b.k, idx, &b.z[i * CW]) || cr_partial(&b.z[i * CW], &b.z[i * CW + CELL_RAW])) {
+        halt("encryption of zero failed"); return;
+    }
     if (++b.made == bundle_items()) { cr_ratchet(s_zk); ++s_zk_k; }   // z_{k+1}; z_k is gone
     if (where == 0) ++s_items_boot;
     else if (where == 1) { ++s_items_idle; s_items_idle_us += des_micros() - t0; }
@@ -1807,31 +1842,32 @@ static void wipe_bundle(Bundle& b) { std::fill(b.z.begin(), b.z.end(), 0); }
 static int move_factor(int f, int e, size_t& z0) {
     const Factor& fa = g_F[f];
     const Moves& mv = g_moves[(size_t)f * EVENT_COUNT + e];
-    uint8_t* c = &s_c[(size_t)fa.off * CELL_RAW];
-    uint8_t* nw = &s_new[(size_t)fa.off * CELL_RAW];
-    memcpy(nw, c, (size_t)fa.n * CELL_RAW);                         // the states that stay
+    uint8_t* c = &s_c[(size_t)fa.off * CW];
+    uint8_t* nw = &s_new[(size_t)fa.off * CW];
+    memcpy(nw, c, (size_t)fa.n * CW);                         // the states that stay
     int ret = 0;
     for (size_t m = 0; m < mv.to.size() && ret == 0; ++m) {
-        uint8_t* out = nw + (size_t)mv.to[m] * CELL_RAW;
-        if (mv.nsrc[m] == 1) { memcpy(out, c + (size_t)mv.src[mv.src0[m]] * CELL_RAW, CELL_RAW); continue; }
+        uint8_t* out = nw + (size_t)mv.to[m] * CW;
+        if (mv.nsrc[m] == 1) { memcpy(out, c + (size_t)mv.src[mv.src0[m]] * CW, CW); continue; }
         uint64_t t1 = des_micros();
         std::vector<const uint8_t*> v;
-        for (int s = 0; s < mv.nsrc[m]; ++s) v.push_back(c + (size_t)mv.src[mv.src0[m] + s] * CELL_RAW);
+        for (int s = 0; s < mv.nsrc[m]; ++s) v.push_back(c + (size_t)mv.src[mv.src0[m] + s] * CW);
         ret = cr_sum(v.data(), (int)v.size(), out);
+        if (ret == 0) ret = pts_sum(v.data(), (int)v.size(), CELL_RAW, out + CELL_RAW);   // its W
         EMU(EMU_MERGE, mv.nsrc[m], t1);
     }
     size_t R = (size_t)my_nrows();
     for (size_t o = 0; o < mv.orphan.size() && ret == 0; ++o) {
-        uint8_t* out = nw + (size_t)mv.orphan[o] * CELL_RAW;
-        if (o < mv.donor.size()) memcpy(out, c + (size_t)mv.donor[o] * CELL_RAW, CELL_RAW);   // the way back
+        uint8_t* out = nw + (size_t)mv.orphan[o] * CW;
+        if (o < mv.donor.size()) memcpy(out, c + (size_t)mv.donor[o] * CW, CW);   // the way back
         else {
-            uint8_t* z = &s_cur.z[(R + z0++) * CELL_RAW];
-            memcpy(out, z, CELL_RAW); memset(z, 0, CELL_RAW);       // a fresh Enc(0), used once
+            uint8_t* z = &s_cur.z[(R + z0++) * CW];
+            memcpy(out, z, CW); memset(z, 0, CW);                   // a fresh Enc(0) with its W, used once
             ++s_deficit_used;
         }
     }
-    memcpy(c, nw, (size_t)fa.n * CELL_RAW);
-    memset(nw, 0, (size_t)fa.n * CELL_RAW);                         // the old state, erased
+    memcpy(c, nw, (size_t)fa.n * CW);
+    memset(nw, 0, (size_t)fa.n * CW);                         // the old state, erased
     return ret;
 }
 
@@ -1840,16 +1876,21 @@ static void send_row(size_t i) {
     memcpy(f.p(), &s_decs[i * DECS_ITEM], DECS_ITEM);
     frame_send(f);
 }
-// The record of step s_k (see chain_step), signed and sent.
+// The record of step s_k (see chain_step), sent at every step and signed at
+// the boot, every sign_every steps and at the last step (sign_due): h_k chains
+// every earlier step, so a signature commits the node to all of them.
 static void record_step() {
     chain_step(g_me, s_k, s_x, s_hd);
     uint8_t m[53];
     signed_msg(g_me, s_k, g_chain[g_me], m);
+    memset(s_sign, 0, sizeof(s_sign));
     memcpy(s_sign, g_chain[g_me], 32);
-    t_emu = true;                                   // the board signs between events too
-    int ret = cr_sign(m, sizeof(m), s_sign + 32);
-    t_emu = false;
-    if (ret) { halt("signing failed"); return; }
+    if (sign_due(s_k)) {
+        t_emu = true;                               // the board signs between events too
+        int ret = cr_sign(m, sizeof(m), s_sign + 32);
+        t_emu = false;
+        if (ret) { halt("signing failed"); return; }
+    }
     send_simple(T_SIGN, DES_PLANT, s_k, s_sign, SIGN_PAY);
 }
 // A test of what reads of the node's memory between steps can relate: the
@@ -1859,7 +1900,7 @@ static bool g_dump = false;
 static void dump_cells() {
     DES_LOG("[cells] %u", (unsigned)s_k);
     for (int i = 0; i < g_ncells[g_me]; ++i) {
-        uint8_t h[32]; cr_sha256(&s_c[(size_t)i * CELL_RAW], CELL_RAW, h);
+        uint8_t h[32]; cr_sha256(&s_c[(size_t)i * CW], CELL_RAW, h);    // what can be matched: the ciphertext
         DES_LOG(" %02x%02x%02x%02x", h[0], h[1], h[2], h[3]);
     }
     DES_LOG("\n");
@@ -1876,19 +1917,21 @@ static void rows_done() {
     if (s_steps && s_steps % 10 == 0) DES_LOG("[split] %u steps\n", (unsigned)s_steps);
 }
 // The next row of the step: the sum of the cells of the states that allow
-// its event and of a fresh Enc_Y(0) from the bundle, and D = -k_j U; sent at once.
+// its event and of a fresh Enc_Y(0) from the bundle, and D = -k_j U, the sum
+// of the W of those cells: a sum of points, no multiplication; sent at once.
 static void row_one() {
     uint64_t t0 = des_micros();
     int r = s_rows[s_row_n];
     const Row& row = g_rows[r];
     const Factor& fa = g_F[row.f];
     std::vector<const uint8_t*> v;
-    for (uint16_t q : row.q) v.push_back(&s_c[(size_t)(fa.off + q) * CELL_RAW]);
-    uint8_t* z = &s_cur.z[(size_t)s_rowpos[r] * CELL_RAW];
+    for (uint16_t q : row.q) v.push_back(&s_c[(size_t)(fa.off + q) * CW]);
+    uint8_t* z = &s_cur.z[(size_t)s_rowpos[r] * CW];
     v.push_back(z);
     uint8_t* it = &s_decs[s_row_n * DECS_ITEM];
     uint16_t r16 = (uint16_t)r; memcpy(it, &r16, 2);
     int ret = cr_sum(v.data(), (int)v.size(), it + 2);
+    if (ret == 0) ret = pts_sum(v.data(), (int)v.size(), CELL_RAW, it + 2 + CELL_RAW);   // D = Σ W = -k_j U
     EMU(EMU_ROW, (int)v.size(), t0);
 #ifdef DES_TEST_CHEAT_STEP
     // A test of the audit only: the node adds an encryption of 1 to its first
@@ -1897,10 +1940,10 @@ static void row_one() {
         uint8_t one[CELL_RAW];
         ret = cr_enc(1, one);
         if (ret == 0) ret = cr_add_into(it + 2, one);
+        if (ret == 0) ret = cr_partial(it + 2, it + 2 + CELL_RAW);  // D of the altered sum
     }
 #endif
-    if (ret == 0) ret = cr_partial(it + 2, it + 2 + CELL_RAW);
-    memset(z, 0, CELL_RAW);                                        // used once
+    memset(z, 0, CW);                                              // used once
     if (ret) { halt("row failed"); return; }
     cr_sha256(it, DECS_ITEM, &s_hd[(size_t)32 * s_row_n]);
     send_row(s_row_n);
@@ -1942,6 +1985,7 @@ static void on_step(const Frame& f) {
         for (int a = adds; a < g_node_adds[g_me] && ret == 0; a += 2) {
             uint64_t t1 = des_micros();
             memcpy(t, g_dummy, CELL_RAW); ret = cr_add_into(t, g_dummy);
+            if (ret == 0) { const uint8_t* w[2] = {g_dummy, g_dummy}; uint8_t o[PT_RAW]; ret = pts_sum(w, 2, 0, o); }
             EMU(EMU_MERGE, 2, t1);
         }
     }
@@ -1950,11 +1994,13 @@ static void on_step(const Frame& f) {
     if (ret == 0 && g_dep.rerand) {
         size_t base = (size_t)my_nrows() + (size_t)g_node_deficit[g_me];
         for (int i = 0; i < g_ncells[g_me] && ret == 0; ++i) {
-            uint8_t* z = &s_cur.z[(base + i) * CELL_RAW];
+            uint8_t* z = &s_cur.z[(base + i) * CW];
             uint64_t t1 = des_micros();
-            ret = cr_add_into(&s_c[(size_t)i * CELL_RAW], z);
+            ret = cr_add_into(&s_c[(size_t)i * CW], z);
+            if (ret == 0) { const uint8_t* w[2] = {&s_c[(size_t)i * CW + CELL_RAW], z + CELL_RAW};
+                            ret = pts_sum(w, 2, 0, &s_c[(size_t)i * CW + CELL_RAW]); }
             EMU(EMU_RR, 1, t1);
-            memset(z, 0, CELL_RAW);
+            memset(z, 0, CW);
         }
     }
     if (ret) { halt("new state failed"); return; }
@@ -2018,7 +2064,8 @@ static void sup_start() {
         const Factor& f = g_F[fi];
         int q0 = initial(f);
         for (int q = 0; q < f.n; ++q) {
-            if (cr_enc_det(q == q0, s_seed, "init", (uint32_t)fi, (uint32_t)q, &s_c[(size_t)(f.off + q) * CELL_RAW])) {
+            uint8_t* cw = &s_c[(size_t)(f.off + q) * CW];
+            if (cr_enc_det(q == q0, s_seed, "init", (uint32_t)fi, (uint32_t)q, cw) || cr_partial(cw, cw + CELL_RAW)) {
                 halt("encryption failed"); return;
             }
             DES_YIELD();
@@ -2078,8 +2125,8 @@ static void sup_setup() {
     // Printed for the prototype: in a deployment the seed would be handed to
     // the auditor only, and kept for as long as a run may be audited.
     DES_LOG("[audit] the opening of node %d, for the auditor only: seed %s\n", g_me, seed);
-    s_c.assign((size_t)g_ncells[g_me] * CELL_RAW, 0);
-    s_new.assign((size_t)g_ncells[g_me] * CELL_RAW, 0);
+    s_c.assign((size_t)g_ncells[g_me] * CW, 0);
+    s_new.assign((size_t)g_ncells[g_me] * CW, 0);
     s_rowpos.assign(g_rows.size(), -1);
     for (int p = 0; p < my_nrows(); ++p) s_rowpos[g_node_rows[g_me][p]] = p;
     s_pool_target = g_dep.pool_steps ? g_dep.pool_steps : (uint32_t)total_steps();

@@ -142,6 +142,7 @@ static int check(const char* path, int j, const char* seed_hex) {
     dep.constwork = env_u32("DES_CONSTWORK", 0) != 0;
     dep.changed_rows = env_u32("DES_CHANGED_ROWS", 0) != 0;
     dep.local_events = env_u32("DES_LOCAL_EVENTS", 1) != 0;
+    dep.sign_every = env_u32("DES_SIGN_EVERY", 10);
     dep.seed = env_u32("DES_SEED", 1);
     if (const char* m = getenv("DES_NODE_MAP"); m && *m) {
         const char* p = m;
@@ -314,7 +315,10 @@ static int check(const char* path, int j, const char* seed_hex) {
         if (sg == got.end()) { ++gap[k]; continue; }
         const uint8_t* rec = sg->second.p();
         uint8_t m[53]; signed_msg(j, k, rec, m);
-        if (cr_verify(j, m, sizeof(m), rec + 32)) { ++bad[k]; printf("DEVIATION node %d, step %u: a bad signature of its record\n", j, (unsigned)k); }
+        bool has_sig = false;
+        for (int i = 0; i < SIG_BYTES; ++i) has_sig |= rec[32 + i] != 0;
+        if (has_sig && cr_verify(j, m, sizeof(m), rec + 32)) { ++bad[k]; printf("DEVIATION node %d, step %u: a bad signature of its record\n", j, (unsigned)k); }
+        if (!has_sig && sign_due(k)) { ++bad[k]; printf("DEVIATION node %d, step %u: an unsigned record it had to sign\n", j, (unsigned)k); }
         if (!whole) { ++gap[k]; memcpy(g_chain[j], rec, 32); continue; }
         chain_step(j, k, x, hd);
         if (memcmp(g_chain[j], rec, 32) != 0) {
