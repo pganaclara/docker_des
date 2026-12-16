@@ -38,7 +38,7 @@ case $group in
         list=(ct2-mono-1 ct2-loc-2 ct3-loc-3-priv fms-loc-8-priv loss10-ct2-loc-2 plan-ct2-loc-2) ;;
   cheat) # the supervisor nodes deviate at step 3; the plant's oracle and the audit must say so
         export DES_AUDIT=1 DES_IMAGE=docker-des:cheat EXPECT_DEVIATION=1
-        docker image inspect docker-des:cheat >/dev/null 2>&1 || docker build --build-arg DES_CHEAT=3 -t docker-des:cheat .
+        docker build -q --build-arg DES_CHEAT=3 -t docker-des:cheat . >/dev/null   # always: a stale image would run old tables
         list=(ct2-loc-2 fms-loc-8) ;;
   *)    list=("$@"); group=custom ;;
 esac
