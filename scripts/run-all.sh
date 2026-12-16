@@ -3,7 +3,8 @@
 # run-all.sh — run groups of scenarios and tabulate them
 # =============================================================================
 #   scripts/run-all.sh                 base: ct2, ct3, FMS; monolithic, local modular, localized; this machine
-#   scripts/run-all.sh emu             the same with the ESP32-S3's costs in the steps
+#   scripts/run-all.sh emu             the same with the ESP32-S3's costs in the steps (the monolithic
+#                                      supervisor on the two boards is the paper's measurement)
 #   scripts/run-all.sh options         changed rows only; every node told every event (ESP32-S3 costs)
 #   scripts/run-all.sh scale           the localized controllers on 1 node .. one node per controller (ESP32-S3 costs)
 #   scripts/run-all.sh dualcore        the same with two cores per plant unit (DES_CORES=2, an upper bound)
@@ -25,14 +26,14 @@ group=${1:-base}
 case $group in
   base) list=(ct2-mono-1 ct2-lmod-2 ct2-loc-2 ct3-mono-1 ct3-lmod-2 ct3-loc-3 fms-lmod-7 fms-loc-8
               ct2-loc-2-priv ct3-loc-3-priv fms-loc-8-priv) ;;
-  emu)  list=(emu-ct2-mono-1 emu-ct2-lmod-2 emu-ct2-loc-2 emu-ct2-loc-2-priv emu-ct2-loc-5
-              emu-ct3-mono-1 emu-ct3-lmod-2 emu-ct3-loc-3 emu-ct3-loc-3-priv emu-ct3-loc-7
+  emu)  list=(emu-ct2-lmod-2 emu-ct2-loc-2 emu-ct2-loc-2-priv emu-ct2-loc-5
+              emu-ct3-lmod-2 emu-ct3-loc-3 emu-ct3-loc-3-priv emu-ct3-loc-7
               emu-fms-lmod-7 emu-fms-loc-8 emu-fms-loc-8-priv emu-fms-loc-16) ;;
   options) list=(emu-ct2-loc-2-chg emu-ct2-loc-2-all emu-ct3-loc-3-chg emu-ct3-loc-3-all
               emu-fms-loc-8-chg emu-fms-loc-8-all) ;;
   scale) list=(emu-ct2-loc-1 emu-ct2-loc-2 emu-ct2-loc-5 emu-ct3-loc-1 emu-ct3-loc-3 emu-ct3-loc-7
               emu-fms-loc-1 emu-fms-loc-2 emu-fms-loc-4 emu-fms-loc-8 emu-fms-loc-16) ;;
-  dualcore) list=(emu-ct2-mono-1-dc emu-ct2-loc-2-dc emu-ct2-loc-5-dc emu-ct3-mono-1-dc emu-ct3-loc-3-dc
+  dualcore) list=(emu-ct2-loc-2-dc emu-ct2-loc-5-dc emu-ct3-loc-3-dc
               emu-ct3-loc-7-dc emu-fms-loc-8-dc emu-fms-loc-16-dc) ;;
   loss) list=(loss5-ct2-loc-2 loss10-ct2-loc-2 loss10-ct3-loc-3 loss10-fms-loc-8) ;;
   plan) list=(plan-ct2-loc-2 plan-ct3-loc-3 plan-fms-loc-8 plan-ct3-mono-1) ;;
