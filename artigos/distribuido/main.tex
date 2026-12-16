@@ -230,7 +230,7 @@ The experiments ran on Docker 29.9 with an Ubuntu 26.04 image, one processor per
 In all 137 runs, 17,784 steps and 154,548 decisions of controllable events that the plant could execute, the decision of the encrypted controllers equaled that of the reference supervisor computed in clear by the plant; the plant checked 67,364 records, 7,566 of them signed. In audited runs of the three benchmarks, with and without re-randomization, with 10\,\% of frames lost and over 1000 events, the auditor replayed every node from its seed and the plant's recording without finding a deviation. Nodes built to add an encryption of one to their first row at step 3 were pointed out by the auditor at step 3 and at that row, with their records matching, also where the deviation did not change a decision.
 
 \subsection{Against the two boards}
-Table~\ref{tab:boards} compares the two boards of~\cite{goncalves2026tase}, with the times measured there, with the localized controllers in containers, deployed with their agents. Per event, the containers take 7.9\,ms against 1.36\,s on the boards in the two-cluster tool, 172 times less, and 15.9\,ms against 2.25\,s in the three-cluster tool, 142 times less; the start-up takes 0.27 and 1.15\,s against 10.3 and 95.6\,s. The FMS never ran on the boards: its monolithic supervisor, with 45,504 states, does not fit their memory; in containers an event takes 49.0\,ms.
+Table~\ref{tab:boards} compares the two boards of~\cite{goncalves2026tase}, with the times measured there, with the localized controllers in containers, deployed with their agents. Per event, the containers take 8.9\,ms against 1.36\,s on the boards in the two-cluster tool, 153 times less, and 14.3\,ms against 2.25\,s in the three-cluster tool, 157 times less; the start-up takes 0.33 and 0.66\,s against 10.3 and 95.6\,s. The FMS never ran on the boards: its monolithic supervisor, with 45,504 states, does not fit their memory; in containers an event takes 47.0\,ms.
 
 \begin{table}[!t]
 \caption{The two boards of~\cite{goncalves2026tase} (measured there, monolithic supervisor) against the localized controllers in containers (3 runs, means): time per step and per event, start-up, and scalar multiplications on the critical path of a step and of an event.}
@@ -241,16 +241,16 @@ Table~\ref{tab:boards} compares the two boards of~\cite{goncalves2026tase}, with
 Plant & Implementation & Nodes & Step & Event & Start-up & Mult. step / event \\
 \midrule
 Two-cluster & two boards & 2 & 1,119.3\,ms & 1.36\,s & 10.3\,s & 8 / 11 \\
- & localized, containers & 1 + 2 & 7.7\,ms & 7.9\,ms & 0.27\,s & 5 / 5.3 \\
+ & localized, containers & 1 + 2 & 8.7\,ms & 8.9\,ms & 0.33\,s & 6 / 6.3 \\
 Three-cluster & two boards & 2 & 2,013.1\,ms & 2.25\,s & 95.6\,s & 12 / 15 \\
- & localized, containers & 1 + 3 & 15.6\,ms & 15.9\,ms & 1.15\,s & 6 / 6.3 \\
+ & localized, containers & 1 + 3 & 14.0\,ms & 14.3\,ms & 0.66\,s & 6 / 6.3 \\
 FMS & two boards & \multicolumn{5}{c}{does not fit (45,504 states)} \\
- & localized, containers & 1 + 8 & 47.7\,ms & 49.0\,ms & 2.19\,s & 22 / 22.3 \\
+ & localized, containers & 1 + 8 & 45.8\,ms & 47.0\,ms & 1.59\,s & 22 / 22.3 \\
 \bottomrule
 \end{tabular}}
 \end{table}
 
-The containers ran on a virtual machine with 4 processors, where a scalar multiplication takes about 1\,ms against 113.6\,ms on the boards, so these ratios combine the hosting and the method. The scalar multiplications on the critical path, the operation that dominates on the boards, isolate the method. On the boards, the supervisor board makes one per row and the plant board tests each row while the next is made, so a step has one per row plus the last zero test, and an event adds the signature of the record and its check (three). Here a node makes none (its $D$ is computed in advance), the unit of each node tests its rows, the units work in parallel, and a signature comes every 10 steps: the critical path is the number of rows of the busiest node, plus 0.3 per event. Deployed by agent, it falls from 11 and 15 per event to 5.3 and 6.3; with one controller per node (5 and 7 nodes), to 2.3 and 3.3. In the FMS the robot's node, with 7 controllers and 22 rows, is the busiest; one controller per node (16 nodes) brings it to 5.
+The containers ran on a virtual machine with 4 processors, where a scalar multiplication takes about 1\,ms against 113.6\,ms on the boards, so these ratios combine the hosting and the method. The scalar multiplications on the critical path, the operation that dominates on the boards, isolate the method. On the boards, the supervisor board makes one per row and the plant board tests each row while the next is made, so a step has one per row plus the last zero test, and an event adds the signature of the record and its check (three). Here a node makes none (its $D$ is computed in advance), the unit of each node tests its rows, the units work in parallel, and a signature comes every 10 steps: the critical path is the number of rows of the busiest node, plus 0.3 per event. Deployed by agent, it falls from 11 and 15 per event to 6.3 and 6.3; with one controller per node (5 and 7 nodes), to 2.3 and 3.3. In the FMS the robot's node, with 7 controllers and 22 rows, is the busiest; one controller per node (16 nodes) brings it to 5.
 
 \subsection{Time per step in containers}
 
@@ -262,20 +262,20 @@ The containers ran on a virtual machine with 4 processors, where a scalar multip
 \toprule
 Plant & Supervisors & Nodes & Rows & Step (ms) & Event (ms) \\
 \midrule
-Two-cluster & local modular & 2 & 10 & 11.5 $\pm$ 2.6 & 11.8 $\pm$ 2.6 \\
- & localized & 2 & 8 & 7.7 $\pm$ 1.5 & 7.9 $\pm$ 1.5 \\
- & localized, priv. & 2 & 8 & 9.2 $\pm$ 1.5 & 9.4 $\pm$ 1.5 \\
-Three-cluster & local modular & 2 & 14 & 39.2 $\pm$ 9.7 & 39.5 $\pm$ 9.9 \\
- & localized & 3 & 13 & 15.6 $\pm$ 2.9 & 15.9 $\pm$ 2.9 \\
- & localized, priv. & 3 & 13 & 25.4 $\pm$ 0.9 & 25.8 $\pm$ 1.0 \\
-FMS & local modular & 7 & 52 & 68.8 $\pm$ 10.8 & 69.6 $\pm$ 10.9 \\
- & localized & 8 & 39 & 47.7 $\pm$ 4.4 & 49.0 $\pm$ 6.1 \\
- & localized, priv. & 8 & 39 & 47.4 $\pm$ 6.6 & 48.5 $\pm$ 6.7 \\
+Two-cluster & local modular & 2 & 10 & 11.0 $\pm$ 1.5 & 11.3 $\pm$ 1.6 \\
+ & localized & 2 & 9 & 8.7 $\pm$ 2.4 & 8.9 $\pm$ 2.5 \\
+ & localized, priv. & 2 & 9 & 10.3 $\pm$ 0.5 & 10.5 $\pm$ 0.5 \\
+Three-cluster & local modular & 2 & 14 & 40.6 $\pm$ 2.2 & 40.9 $\pm$ 2.2 \\
+ & localized & 3 & 13 & 14.0 $\pm$ 2.3 & 14.3 $\pm$ 2.3 \\
+ & localized, priv. & 3 & 13 & 69.9 $\pm$ 6.9 & 70.2 $\pm$ 7.0 \\
+FMS & local modular & 7 & 52 & 64.1 $\pm$ 20.9 & 65.3 $\pm$ 22.4 \\
+ & localized & 8 & 39 & 45.8 $\pm$ 3.4 & 47.0 $\pm$ 3.5 \\
+ & localized, priv. & 8 & 39 & 65.1 $\pm$ 14.2 & 65.9 $\pm$ 14.5 \\
 \bottomrule
 \end{tabular}}
 \end{table}
 
-Table~\ref{tab:time} gives the times in containers. A scalar multiplication takes about 1\,ms on this host, so a step there is dominated by the sums of cells and the coordination; even so, the localized controllers take 33\,\% less than the local modular supervisors in the two-cluster tool, 60\,\% less in the three-cluster tool and 30\,\% less in the FMS. Re-randomization and constant work add up to 10\,ms. Unencrypted, the same controllers take less than 0.1\,\textmu s per step.
+Table~\ref{tab:time} gives the times in containers. A scalar multiplication takes about 1\,ms on this host, so a step there is dominated by the sums of cells and the coordination; even so, the filtered localized controllers take 21\,\% less than the local modular supervisors in the two-cluster tool, 66\,\% less in the three-cluster tool and 29\,\% less in the FMS. Re-randomization and constant work add 1.6\,ms in the two-cluster tool, but 56 and 19\,ms in the three-cluster tool and the FMS, whose nodes re-randomize up to 305 and 190 cells at every step, as many as the filter left them. Unencrypted, the same controllers take less than 0.1\,\textmu s per step.
 
 \begin{table}[!t]
 \caption{The localized controllers on more or fewer nodes, with two cores per unit, and two options (ms per step, 3 runs, mean $\pm$ 95\,\% confidence interval).}
