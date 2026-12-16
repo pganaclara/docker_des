@@ -61,7 +61,6 @@ def main(d):
             'first_ms': statistics.mean(r['plant']['first_ms'] for r in ok),
             'zt_ms': statistics.mean(r['plant']['zt_ms'] for r in ok),
             'boot_here_s': statistics.mean(r['boot'].get('here_s', 0) for r in ok),
-            'boot_esp32_s': statistics.mean(r['boot'].get('esp32_s', 0) for r in ok),
             'max_cells': max((s['cells'] for s in sups), default=0),
             'deficit_used': sum(s['deficit_used'] for s in sups),
             'items_idle': sum(s['items_idle'] for s in sups),
@@ -78,7 +77,7 @@ def main(d):
         rows.append(row)
     json.dump(rows, open(os.path.join(d, 'tabela.json'), 'w'), indent=1)
     L = ['| scenario | runs | family | nodes | states | rows | steps | step (ms) | ±IC95 | sd | min .. max | '
-         'zero tests | per event (ms) | boot here / ESP32 (s) | decisions | resent |',
+         'zero tests | per event (ms) | boot (s) | decisions | resent |',
          '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     for r in rows:
         if 'step_ms' not in r:
@@ -87,7 +86,7 @@ def main(d):
         L.append(f'| {r["scenario"]} | {r["runs"]} | {r["family"]} | {r["sup_nodes"]} | {r["states"]} | {r["rows"]} | '
                  f'{r["steps"]} | **{r["step_ms"]:.1f}** | {r["step_ci"]:.1f} | {r["step_sd"]:.1f} | '
                  f'{r["step_min"]:.1f} .. {r["step_max"]:.1f} | {r["zt_ms"]:.1f} | {r["event_ms"]:.1f} | '
-                 f'{r["boot_here_s"]:.2f} / {r["boot_esp32_s"]:.1f} | {r["decisions"]} {r["decisions_checked"]} | '
+                 f'{r["boot_here_s"]:.2f} | {r["decisions"]} {r["decisions_checked"]} | '
                  f'{r["resent"]} |')
     text = '\n'.join(L) + '\n'
     open(os.path.join(d, 'tabela.md'), 'w').write(text)

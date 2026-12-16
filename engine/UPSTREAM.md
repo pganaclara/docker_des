@@ -5,7 +5,11 @@
 | `des_split.h` | **este repositório**: o `des_split.h` do [`lacsed/PHE-SCT`](https://github.com/lacsed/PHE-SCT) até o commit `8214c5b` (2026-11-20), generalizado de duas placas para N nós (protocolo 10) | o protocolo: a chave das células de cada nó dividida com a planta, o evento cifrado por catraca, as células que se movem (e se somam quando o evento converge), uma linha por controlador, o estoque de Enc(0), o registro auditável |
 | `des_transport.h` | cópia byte a byte do `des_split/des_transport.h` do PHE-SCT | transporte UDP/IP multicast (RFC 1112) |
 | `supervisor_data_*.h` | cópias byte a byte dos cabeçalhos do [`esp32_crypto`](https://github.com/pganaclara/esp32_crypto) (commit `d281ad1`), gerados pelo notebook UltraDES | os supervisores: monolítico (`MONO`), modulares locais (`LMOD`) e modulares locais reduzidos (`LMOD_RED`) |
-| `supervisor_loc_*.h` | **gerados aqui** por `tools/localize.py` | os controladores localizados (`LOC`), um por evento controlável, e os componentes da planta |
+| `supervisor_loc_*.h` | **gerados aqui pelo UltraDES** (`tools/ultrades/run.sh`, que chama `LocalModularLocalizedSupervisor` e verifica a malha fechada no UltraDES) | os controladores localizados (`LOC`), um por supervisor modular local e agente, os eventos que cada um decide e os componentes da planta |
+
+Além do PHE-SCT, este repositório acrescenta: unidades da planta em paralelo (uma
+thread por nó, `DES_CORES=2` para duas), `W = -k_j U` guardado com cada célula
+(o nó não multiplica no passo) e registros assinados a cada `DES_SIGN_EVERY` passos.
 
 O que vem de cada commit do PHE-SCT depois de `760003a`:
 
@@ -15,9 +19,9 @@ O que vem de cada commit do PHE-SCT depois de `760003a`:
 | `56356f0` | NACK depois de duas vezes o intervalo entre linhas | sim, por nó |
 | `f703c2c` | a chave dos eventos de uma chave efêmera (protocolo 8) | sim, uma por nó |
 | `72ea92e` | cada evento uma permutação das células (protocolo 9) | sim, e generalizado: soma + Enc(0) quando o evento converge |
-| `f0ee368` | uma linha por evento controlável | sim: uma por controlador (com os localizados, uma por evento) |
+| `f0ee368` | uma linha por evento controlável | sim: uma por controlador e evento que ele decide |
 | `8214c5b` | os Enc(0) no boot (estoque) | sim, e reposto entre eventos |
-| `d2a5e2f`, `bc1fbc3`, `65e776c` | resultados nas placas | usados para calibrar e validar a emulação |
+| `d2a5e2f`, `bc1fbc3`, `65e776c` | resultados nas placas | só como referência medida (artigo da T-ASE); nada é emulado |
 
 `SHA256SUMS` guarda os hashes dos arquivos copiados (não do `des_split.h` nem
 dos `supervisor_loc_*.h`, que nascem aqui); o `Dockerfile` os confere antes de compilar:

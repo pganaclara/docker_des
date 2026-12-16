@@ -5,14 +5,13 @@
 
 Reads nodeK.log, nodeK.exit and scenario.env, writes summary.json and
 summary.md next to them, and prints summary.md. Everything comes from what the
-nodes printed: the @@RESULT line each node prints last. Nothing is inferred,
-except the ESP32-S3 estimate of the boot of the supervisor nodes, which
-converts their counts with the unit cost measured on the boards (PHE-SCT,
-P-256): an encryption is two scalar multiplications of 113.6 ms.
+nodes printed: the @@RESULT line each node prints last. Nothing is inferred
+or converted to other hardware: all times are those of the containers.
 
 Checked: every node printed a result with the same configuration fingerprint,
 no node halted, the plant ran every step and every decision matched its oracle,
-every supervisor node signed every step (the plant checked the records), and,
+every supervisor node sent a record at every step and signed it where due
+(the plant checked the records and the signatures), and,
 after a run with DES_AUDIT=1, des_audit found no deviation of any node
 (audit_nodeK.txt). Exit status 0 when all of it holds, 1 otherwise.
 """
@@ -20,8 +19,6 @@ import json
 import os
 import re
 import sys
-
-MUL_MS, ADD_MS = 113.6, 8.85          # ESP32-S3, P-256 (PHE-SCT)
 
 
 def results(run):
@@ -77,16 +74,11 @@ def summarize(run):
         if plant['records'] != (plant['steps'] + 1) * (plant['nodes'] - 1):
             problems.append(f'{plant["records"]} signed records checked, '
                             f'{(plant["steps"] + 1) * (plant["nodes"] - 1)} expected')
-        # The boot of a supervisor node on the boards: its initial cells and
-        # its stock, each an encryption and its W (three multiplications); the nodes in parallel.
+        # The boot of a supervisor node: its initial cells and its stock; the nodes in parallel.
         for k, r in sups.items():
             if r and 'cells' in r:
-                # an encryption and its W = -k_j U: three multiplications
-                boot[f'node{k}_s'] = (r['cells'] + r['items_boot']) * 3 * MUL_MS / 1000
                 boot[f'node{k}_here_s'] = (r['init_ms'] + r['pool_ms']) / 1000
-        b = [v for k, v in boot.items() if not k.endswith('here_s')]
         h = [v for k, v in boot.items() if k.endswith('here_s')]
-        boot['esp32_s'] = max(b) if b else 0
         boot['here_s'] = max(h) if h else 0
     # The audit (DES_AUDIT=1): des_audit's verdict on every supervisor node.
     audit = {}
@@ -122,10 +114,8 @@ def summarize(run):
               f'- step: **{s["mean"]:.1f} ms** (sd {s["sd"]:.1f}, {s["min"]:.1f} .. {s["max"]:.1f}); '
               f'first row at {plant["first_ms"]:.1f}; zero tests {plant["zt_ms"]:.1f}; per event, records included, '
               f'{plant["event_ms"]:.1f} ms',
-              f'- emulation: {"ESP32-S3, %.2f ms per multiplication, %.2f ms per addition, frames paced %d us" % (plant["emu_mul_ms"], plant["emu_add_ms"], plant["pace_us"]) if plant["emu_mul_ms"] else "none (this machine)"}'
-              f'{"; %d %% of the frames dropped" % plant["loss_pct"] if plant.get("loss_pct") else ""}',
-              f'- boot of the supervisor nodes (initial state and stock): {boot.get("here_s", 0):.2f} s here; '
-              f'ESP32-S3 estimate {boot.get("esp32_s", 0):.1f} s', '']
+              f'- frames dropped: {"%d %%" % plant["loss_pct"] if plant.get("loss_pct") else "none"}',
+              f'- boot of the supervisor nodes (initial state and stock): {boot.get("here_s", 0):.2f} s', '']
         L += ['| node | holds | cells | rows | deficit | Enc(0) per step | step: move / row (ms) | stock: boot / between events / in a step | frames sent | resent | exit |',
               '|---|---|---|---|---|---|---|---|---|---|---|']
         L.append(f'| 0 (plant) | — | — | {plant["rows"]} tested | — | 0 | — | — | {plant["tx"]} | {plant["resent"]} | {nodes[0]["exit"]} |')
