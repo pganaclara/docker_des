@@ -831,7 +831,8 @@ static bool load_factors(int family, std::vector<Factor>& out) {
 // where it is defined, so these cells all encrypt 0. When e converges there
 // are more states left than ways back, and each extra one gets a fresh
 // encryption of zero from the stock (the DEFICIT of e). An injective e is a
-// permutation of the cells, the completion of the paper.
+// permutation of the cells, the completion of the paper. This is the rule of
+// PHE-SCT's move_all, which drew the deficit during the step instead.
 struct Moves {
     std::vector<uint16_t> to, src0, nsrc, src;   // states entered: their sources
     std::vector<uint16_t> orphan, donor;         // left and not entered, and their ways back

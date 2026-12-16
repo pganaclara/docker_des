@@ -13,9 +13,11 @@ desse componente.
   se movem (permutação); uma linha de decisão por evento controlável; os
   Enc(0) num estoque sorteado no boot; NACK depois de duas vezes o intervalo
   entre linhas;
-- **generalizado**: quando um evento converge (o que acontece nos controladores
-  localizados), as células que se juntam são somadas e os estados que sobram
-  recebem Enc(0) novos — a malha fechada continua exatamente a do supervisor;
+- **eventos que convergem** (o que acontece nos controladores localizados): a
+  regra é a do `move_all` do PHE-SCT, que já somava as células que se juntam e
+  dava Enc(0) novos aos estados que sobram, mas que nunca era exercitada porque
+  o monolítico é injetivo; aqui ela é usada de fato, e os Enc(0) do déficit vêm
+  do estoque em vez de serem sorteados durante o passo;
 - **a chave das células do nó j dividida entre a planta e o nó j**: nenhum nó
   decifra sozinho, nem os nós supervisores juntos;
 - **eventos locais**: um nó só fica sabendo dos eventos dos seus controladores;

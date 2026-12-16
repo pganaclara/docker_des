@@ -35,7 +35,7 @@ motor `des_distributed` do `esp32_crypto` (até `c35c80c`), usado na dissertaç�
 | uma placa supervisor com o monolítico | M nós, cada um com os controladores localizados de um ou mais componentes (ou, para comparar, o monolítico ou os modulares locais) |
 | chave dividida entre as duas placas | a chave das células do nó j dividida entre a planta e o nó j |
 | a placa supervisor recebe todo evento | o nó j recebe o evento só se está no alfabeto dos seus controladores; senão, "nenhum" (o mesmo quadro) |
-| o evento é uma permutação das células (evento injetivo) | permutação quando injetivo; quando converge, soma das células que se juntam e Enc(0) novos para o déficit |
+| o evento move as células: permutação quando injetivo; quando converge, o `move_all` já soma as células e sorteia Enc(0) no passo (nunca exercitado com o monolítico) | a mesma regra, exercitada pelos localizados; os Enc(0) do déficit vêm do estoque |
 | uma linha por evento controlável | uma linha por controlador e evento que ele decide |
 | a placa supervisor faz D = -k_1 U a cada linha | o nó guarda W = -k_j U com cada célula: D é uma soma, sem multiplicação no passo |
 | a placa da planta testa as linhas | uma unidade (thread) da planta por nó, em paralelo; opcionalmente duas (`DES_CORES=2`) |
