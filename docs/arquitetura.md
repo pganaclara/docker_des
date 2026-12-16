@@ -110,9 +110,21 @@ tools/ultrades/run.sh cluster_tool_4 --budget 10000 --local-only
 `supervisor_data_<problema>.h` rodando as células 5, 6, 6b e 7 do notebook
 (para o ct5, que o PHE-SCT não tem).
 
-CT5_TABLE
+| problema | monolítico | modulares locais | UltraDES (controladores, estados) | com convergência | filtrados (estados) | tempo (UltraDES + filtro) |
+|---|---:|---:|---:|---:|---:|---:|
+| ct2 | 45 | 10 + 18 | 5, 18 | 2 | 23 | 0,1 s |
+| ct3 | 419 | 10 + 167 | 7, 158 | 5 | 607 | 45,6 s |
+| ct4 | 4.184 | 10 + 1.661 | 9, 7.434 | 7 | 11.534 | 32,8 + 39,9 s |
+| ct5 | 42.964 | 10 + 16.996 | 11, 137.717 | 9 | 152.961 | 254,6 + 1028 s |
+| FMS | 45.504 | 7 supervisores, 327 | 16, 106 | 6 | 538 | 129,9 s |
 
-## 3. Chaves e inicialização## 3. Chaves e inicialização
+Orçamento da redução do UltraDES: 10⁵ (ct2, ct3, FMS) e 10⁴ (ct4, ct5; com 10⁵ o ct4
+não terminou em 70 min). O filtro desfaz boa parte da localização nos módulos grandes:
+nos ct4 e ct5 os controladores do módulo grande ficam quase do tamanho de S_j (1594–1660
+de 1661; 16992–16996 de 16996). O ct6 não foi feito: o maior S_j tem 176.648 estados,
+acima dos índices de 16 bits do cabeçalho, e a localização levaria horas.
+
+## 3. Chaves e inicialização
 
 1. Cada nó sorteia a sua parcela `k_i` (os nós supervisores a derivam de uma
    semente secreta, para a auditoria) e difunde `KEY`: `Y_i = k_i G`, uma prova
