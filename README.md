@@ -67,37 +67,30 @@ passo 3 e na linha certa (`*-cheat`).
 Em cada problema, o UltraDES confere que `minimize(G ‖ LOCs)` é isomorfo a
 `minimize(monolítico)`. Dos 28 controladores, 12 têm eventos que convergem.
 
-### 3. Contra as duas placas: multiplicações escalares no caminho crítico
+### 3. As duas placas contra o localizado no docker
 
-Hardware diferente, então a comparação é pela operação que domina nas placas
-(113,6 ms cada): nas placas, uma por linha mais o último teste, mais 3 por
-evento (assinar e conferir o registro); aqui, o nó não multiplica (W
-pré-calculado), as unidades testam em paralelo e a assinatura vem a cada 10
-passos.
+| problema | implementação | nós | passo | por evento | partida | multiplicações passo / evento |
+|---|---|---|---|---|---|---|
+| ct2 | duas placas (medido, artigo da T-ASE) | 2 | 1 119,3 ms | 1,36 s | 10,3 s | 8 / 11 |
+| ct2 | **localizado, docker** | 1 + 2 | **7,7 ms** | **7,9 ms** | **0,27 s** | 5 / 5,3 |
+| ct3 | duas placas (medido, artigo da T-ASE) | 2 | 2 013,1 ms | 2,25 s | 95,6 s | 12 / 15 |
+| ct3 | **localizado, docker** | 1 + 3 | **15,6 ms** | **15,9 ms** | **1,15 s** | 6 / 6,3 |
+| FMS | duas placas | — | não cabe (45 504 estados) | | | |
+| FMS | **localizado, docker** | 1 + 8 | **47,7 ms** | **49,0 ms** | **2,19 s** | 22 / 22,3 |
 
-| problema | implementação | nós | por passo | por evento | medido por evento |
-|---|---|---|---|---|---|
-| ct2 | duas placas, monolítico | 1 | 8 | 11 | 1,36 s (placas) |
-| ct2 | localizado, por agente | 2 | 5 | 5,3 | 7,9 ms (docker) |
-| ct2 | localizado, um por nó | 5 | 2 | 2,3 | 9,4 ms (docker) |
-| ct3 | duas placas, monolítico | 1 | 12 | 15 | 2,25 s (placas) |
-| ct3 | localizado, por agente | 3 | 6 | 6,3 | 15,9 ms (docker) |
-| ct3 | localizado, um por nó | 7 | 3 | 3,3 | 15,9 ms (docker) |
-| FMS | modular local | 7 | 11 | 11,3 | 69,6 ms (docker) |
-| FMS | localizado, por agente | 8 | 22 | 22,3 | 49,0 ms (docker) |
-| FMS | localizado, um por nó | 16 | 5 | 5,3 | 50,4 ms (docker) |
-
-O FMS nunca rodou nas placas (o monolítico de 45 504 estados não cabe nelas).
+Por evento, o docker é 172× (ct2) e 142× (ct3) mais rápido que as placas; a
+partida, 38× e 83×. Essas razões juntam a máquina (uma multiplicação leva ~1 ms
+aqui e 113,6 ms no ESP32-S3) e o método; as multiplicações no caminho crítico
+isolam o método: com um controlador por nó, caem de 11 e 15 por evento para
+2,3 e 3,3 (FMS: 5,3 com 16 nós).
 
 ### 4. Tempo por passo no docker (ms, média ± IC 95 %, 3 execuções)
 
 | problema | supervisores | nós | linhas | passo | por evento |
 |---|---|---|---|---|---|
-| ct2 | monolítico | 1 | 7 | 10,1 ± 1,2 | 10,3 |
 | ct2 | modular local | 2 | 10 | 11,5 ± 2,6 | 11,8 |
 | ct2 | **localizado** | 2 | 8 | **7,7 ± 1,5** | 7,9 |
 | ct2 | localizado, re-rand. + trabalho constante | 2 | 8 | 9,2 ± 1,5 | 9,4 |
-| ct3 | monolítico | 1 | 11 | 88,4 ± 12,5 | 88,6 |
 | ct3 | modular local | 2 | 14 | 39,2 ± 9,7 | 39,5 |
 | ct3 | **localizado** | 3 | 13 | **15,6 ± 2,9** | 15,9 |
 | ct3 | localizado, re-rand. + trabalho constante | 3 | 13 | 25,4 ± 0,9 | 25,8 |
@@ -116,8 +109,8 @@ O FMS nunca rodou nas placas (o monolítico de 45 504 estados não cabe nelas).
 | só as linhas alteradas (`*-chg`) | 3,4 ± 0,2 | 8,1 ± 2,0 | 13,5 ± 1,2 |
 
 - No docker uma multiplicação leva ~1 ms, então o passo é dominado por somas e
-  coordenação; mesmo assim o localizado é 5,6× mais rápido que o monolítico no
-  ct3 e 30 % mais rápido que o modular local no FMS.
+  coordenação; mesmo assim o localizado leva 33 % (ct2), 60 % (ct3) e 30 % (FMS)
+  menos que os modulares locais.
 - Os 17 containers dividem 4 processadores: mais nós não encurtam o passo aqui,
   embora as multiplicações no caminho crítico caiam (seção 3); em dispositivos
   com um processador cada, é isso que conta.
