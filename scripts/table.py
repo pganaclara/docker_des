@@ -50,7 +50,7 @@ def main(d):
             'problem': p['data'].replace('supervisor_data_', '').replace('.h', ''), 'family': p['family'],
             'sup_nodes': p['nodes'] - 1, 'factors': p['factors'], 'states': p['states'], 'rows': p['rows'],
             'steps': p['steps'], 'planner': p['planner'], 'emulated': p['emu_mul_ms'] > 0,
-            'rerand': p['rerand'], 'constwork': p['constwork'], 'changed_rows': p['changed_rows'],
+            'cores': p.get('cores', 1), 'rerand': p['rerand'], 'constwork': p['constwork'], 'changed_rows': p['changed_rows'],
             'local_events': p['local_events'], 'loss_pct': p.get('loss_pct', 0),
             'step_ms': statistics.mean(means), 'step_ci': ci(means),
             'step_sd_runs': statistics.stdev(means) if len(means) > 1 else 0.0,

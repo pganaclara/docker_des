@@ -1297,19 +1297,22 @@ static std::atomic<uint32_t> p_rows_tested{0};
 // of the curve and its own random generator, so that the units share nothing
 // but the queue of their node and the plant's share. On the boards each unit
 // would be a core or a board of its own.
+// With DES_CORES = 2 every unit has two cores (two threads on its queue).
 struct Job { int row; };                     // a row to test; -1: the node's SIGN of this step
+struct UnitQ { std::mutex m; std::condition_variable cv; std::deque<Job> q; };
+static UnitQ* p_queues[DES_MAX_NODES];
+static int    g_cores = 1;
 struct Unit {
     int j = 0;
-    std::mutex m; std::condition_variable cv; std::deque<Job> q;
+    UnitQ* uq = nullptr;
     mbedtls_ecp_group grp; mbedtls_mpi negk, one;
     mbedtls_ctr_drbg_context drbg; mbedtls_entropy_context ent;
     mbedtls_ecp_point idpub;
 };
-static Unit* p_units[DES_MAX_NODES];
 static void unit_push(int j, Job jb) {
-    Unit* u = p_units[j];
-    { std::lock_guard<std::mutex> lk(u->m); u->q.push_back(jb); }
-    u->cv.notify_one();
+    UnitQ* q = p_queues[j];
+    { std::lock_guard<std::mutex> lk(q->m); q->q.push_back(jb); }
+    q->cv.notify_one();
 }
 static uint32_t p_t_run0 = 0, p_t_run = 0;   // first event .. last decision, signatures included
 
@@ -1554,9 +1557,10 @@ static void unit_main(Unit* u) {
     for (;;) {
         Job jb;
         {
-            std::unique_lock<std::mutex> lk(u->m);
-            u->cv.wait(lk, [u] { return !u->q.empty(); });
-            jb = u->q.front(); u->q.pop_front();
+            UnitQ* q = u->uq;
+            std::unique_lock<std::mutex> lk(q->m);
+            q->cv.wait(lk, [q] { return !q->q.empty(); });
+            jb = q->q.front(); q->q.pop_front();
         }
         PNode& nd = p_nodes[u->j];
         if (jb.row < 0) {                                          // the node's signed record
@@ -1580,16 +1584,18 @@ static void unit_main(Unit* u) {
 }
 static void units_start() {
     for (int j = 1; j < NN; ++j) {
-        Unit* u = new Unit(); u->j = j;
+      p_queues[j] = new UnitQ();
+      for (int core = 0; core < g_cores; ++core) {
+        Unit* u = new Unit(); u->j = j; u->uq = p_queues[j];
         mbedtls_ecp_group_init(&u->grp); mbedtls_mpi_init(&u->negk); mbedtls_mpi_init(&u->one);
         mbedtls_ctr_drbg_init(&u->drbg); mbedtls_entropy_init(&u->ent); mbedtls_ecp_point_init(&u->idpub);
         mbedtls_ecp_group_load(&u->grp, DES_ECP_ID);
         mbedtls_mpi_copy(&u->negk, &g_neg_k); mbedtls_mpi_lset(&u->one, 1);
         mbedtls_ecp_copy(&u->idpub, &g_idpub[j]);
-        char pers[24]; snprintf(pers, sizeof(pers), "des_split unit %d", j);
+        char pers[32]; snprintf(pers, sizeof(pers), "des_split unit %d core %d", j, core);
         mbedtls_ctr_drbg_seed(&u->drbg, mbedtls_entropy_func, &u->ent, (const uint8_t*)pers, strlen(pers));
-        p_units[j] = u;
         std::thread(unit_main, u).detach();
+      }
     }
 }
 

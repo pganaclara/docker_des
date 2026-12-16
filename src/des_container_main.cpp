@@ -36,6 +36,9 @@
 //   DES_SIGN_EVERY     a node signs its record every so many steps, and at boot and at the end (default 10;
 //                      1: every step); the hash chain is checked by the plant at every step
 //   DES_DUMP           1: a node prints a fingerprint of its cells after every step (a test)
+//   DES_CORES          the plant's units: 1 core each (default), or 2 (two zero tests or a test and a
+//                      signature check at once; an upper bound for the ESP32-S3, whose two cores
+//                      share one big-number accelerator)
 //   DES_NODE_MAP       the node of each factor, e.g. "1,1,2,2,3,3,4" (default: contiguous blocks)
 //   DES_STEPS          0: the trace of the header; N: the planner draws N steps
 //   DES_SEED           the planner's seed
@@ -273,10 +276,10 @@ static void print_result(int code) {
     int states = 0; for (const Factor& f : g_F) states += f.n;
     printf("@@RESULT {\"node\":%d,\"role\":\"%s\",\"nodes\":%d,\"family\":\"%s\",\"data\":\"%s\","
            "\"curve\":%d,\"config\":\"%08x\",\"factors\":%d,\"states\":%d,\"rows\":%d,"
-           "\"steps\":%u,\"planner\":%s,\"rerand\":%d,\"constwork\":%d,\"changed_rows\":%d,\"local_events\":%d,",
+           "\"steps\":%u,\"planner\":%s,\"cores\":%d,\"rerand\":%d,\"constwork\":%d,\"changed_rows\":%d,\"local_events\":%d,",
            g_me, g_me == DES_PLANT ? "plant" : "supervisor", NN, family_name(g_dep.family), DES_DATA_HEADER,
            DES_CURVE, (unsigned)g_cfg, (int)g_F.size(), states, (int)g_rows.size(),
-           (unsigned)(g_me == DES_PLANT ? p_steps : s_steps), g_dep.steps ? "true" : "false",
+           (unsigned)(g_me == DES_PLANT ? p_steps : s_steps), g_dep.steps ? "true" : "false", g_cores,
            g_dep.rerand, g_dep.constwork, g_dep.changed_rows, g_dep.local_events);
     if (g_me == DES_PLANT) {
         printf("\"decisions\":\"%s\",\"checked\":%d,\"failed\":%d,\"decisions_checked\":%d,"
@@ -334,6 +337,7 @@ int main(int argc, char** argv) {
     dep.local_events = env_u32("DES_LOCAL_EVENTS", 1) != 0;
     dep.sign_every = env_u32("DES_SIGN_EVERY", 10);
     g_dump = env_u32("DES_DUMP", 0) != 0;
+    g_cores = (int)env_u32("DES_CORES", 1); if (g_cores < 1) g_cores = 1; if (g_cores > 2) g_cores = 2;
     if (dep.family < 0) { fprintf(stderr, "DES_FAMILY must be MONO, LMOD, LMOD_RED or LOC\n"); return 3; }
     if (const char* m = getenv("DES_NODE_MAP"); m && *m) {
         const char* p = m;

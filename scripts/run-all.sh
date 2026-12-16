@@ -6,6 +6,7 @@
 #   scripts/run-all.sh emu             the same with the ESP32-S3's costs in the steps
 #   scripts/run-all.sh options         changed rows only; every node told every event (ESP32-S3 costs)
 #   scripts/run-all.sh scale           the localized controllers on 1 node .. one node per controller (ESP32-S3 costs)
+#   scripts/run-all.sh dualcore        the same with two cores per plant unit (DES_CORES=2, an upper bound)
 #   scripts/run-all.sh loss            frame loss (5 and 10 %)
 #   scripts/run-all.sh plan            1000 steps of the planner, the stock topped up between events
 #   scripts/run-all.sh reads           fingerprints of the cells after every step (scripts/linkability.py)
@@ -31,6 +32,8 @@ case $group in
               emu-fms-loc-8-chg emu-fms-loc-8-all) ;;
   scale) list=(emu-ct2-loc-1 emu-ct2-loc-2 emu-ct2-loc-5 emu-ct3-loc-1 emu-ct3-loc-3 emu-ct3-loc-7
               emu-fms-loc-1 emu-fms-loc-2 emu-fms-loc-4 emu-fms-loc-8 emu-fms-loc-16) ;;
+  dualcore) list=(emu-ct2-mono-1-dc emu-ct2-loc-2-dc emu-ct2-loc-5-dc emu-ct3-mono-1-dc emu-ct3-loc-3-dc
+              emu-ct3-loc-7-dc emu-fms-loc-8-dc emu-fms-loc-16-dc) ;;
   loss) list=(loss5-ct2-loc-2 loss10-ct2-loc-2 loss10-ct3-loc-3 loss10-fms-loc-8) ;;
   plan) list=(plan-ct2-loc-2 plan-ct3-loc-3 plan-fms-loc-8 plan-ct3-mono-1) ;;
   reads) list=(reads-ct3-mono-1 reads-ct3-loc-3 reads-ct3-loc-3-priv reads-fms-loc-8 reads-fms-loc-8-priv) ;;
