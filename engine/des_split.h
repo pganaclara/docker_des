@@ -8,9 +8,10 @@
 // the encrypted state of one or more FACTORS, the supervisors whose
 // conjunction controls the plant: the monolithic supervisor alone, the local
 // modular supervisors, their reduced versions, or — the point of this version
-// — the LOCALIZED local modular controllers (tools/localize.py): one small
-// controller per controllable event, deployed with the component whose
-// actuator the event commands.
+// — the LOCALIZED local modular supervisors made by UltraDES
+// (tools/ultrades/localize.py): one small controller per local modular
+// supervisor and per component of the plant (agent), deployed with that
+// component and deciding its controllable events.
 //
 // This is the two-board protocol of PHE-SCT (github.com/lacsed/PHE-SCT,
 // des_split/, up to commit 8214c5b) with one supervisor board per node:
@@ -138,7 +139,7 @@ static void des_idle() { }
 
 #include DES_DATA_HEADER
 static_assert(EVENT_COUNT <= 64, "the alphabets use a 64-bit event mask");
-#ifdef DES_LOC_HEADER                 // the localized controllers (tools/localize.py)
+#ifdef DES_LOC_HEADER                 // the localized controllers (tools/ultrades/localize.py)
 #  include DES_LOC_HEADER
 #  define HAS_LOC 1
 #else
@@ -159,7 +160,7 @@ static_assert(EVENT_COUNT <= 64, "the alphabets use a 64-bit event mask");
 #define DES_FAMILY_MONO     0       // the monolithic supervisor
 #define DES_FAMILY_LMOD     1       // the local modular supervisors, which embed the local plants
 #define DES_FAMILY_LMOD_RED 2       // the same, reduced
-#define DES_FAMILY_LOC      3       // the localized local modular controllers, one per controllable event
+#define DES_FAMILY_LOC      3       // the localized local modular supervisors (UltraDES), one per supervisor and agent
 
 // The deployment: the same on every node but `node`.
 struct DesDeploy {
@@ -703,7 +704,8 @@ struct Factor {
     int off;                        // its first cell among its node's cells
     uint64_t alpha;                 // its alphabet: the events with transitions
     std::vector<int> toff;          // offset of e's pairs in trans
-    int decides;                    // LOC: the one event it decides; -1: every event it disables
+    int decides;                    // LOC: the one event it decides; -1: every event it disables; -2: a set
+    uint64_t dmask;                 // the events it decides (decides != -1)
     int agent;                      // LOC: the component it is deployed with; -1: none
     char name[16];
 };
@@ -754,7 +756,7 @@ static const char* family_name(int fam) {
 }
 
 static Factor make_factor(const SupDesc* d) {
-    Factor f; f.d = d; f.n = d->num_states; f.node = 0; f.off = 0; f.alpha = 0; f.decides = -1; f.agent = -1;
+    Factor f; f.d = d; f.n = d->num_states; f.node = 0; f.off = 0; f.alpha = 0; f.decides = -1; f.dmask = 0; f.agent = -1;
     f.toff.assign(EVENT_COUNT, 0);
     int off = 0;
     for (int e = 0; e < EVENT_COUNT; ++e) { f.toff[e] = off; off += pm_u16(d->tcnt, e); }
@@ -776,8 +778,13 @@ static bool load_factors(int family, std::vector<Factor>& out) {
 #if HAS_LOC
         for (int i = 0; i < LOC_COUNT; ++i) {
             Factor f = make_factor(&LOC_SUPS[i]);
-            f.decides = LOC_EVENT[i]; f.agent = LOC_AGENT[i];
-            f.alpha |= 1ULL << f.decides;          // its event, even when it only loops
+            f.agent = LOC_AGENT[i];
+#if defined(LOC_MULTI)
+            f.decides = -2; f.dmask = LOC_DECIDES[i];   // its agent's controllable events (UltraDES)
+#else
+            f.decides = LOC_EVENT[i]; f.dmask = 1ULL << f.decides;
+#endif
+            f.alpha |= f.dmask;                    // its events, even where they only loop
             out.push_back(f);
         }
 #endif
@@ -883,7 +890,7 @@ static bool build_tables() {
         const Factor& fa = g_F[f];
         for (int e = 0; e < EVENT_COUNT; ++e) {
             if (!((g_ctrl >> e) & 1) || !in_alpha(fa, e)) continue;
-            if (fa.decides >= 0 && e != fa.decides) continue;
+            if (fa.decides != -1 && !((fa.dmask >> e) & 1)) continue;   // a controller decides only its own
             Row r; r.f = f; r.ev = e;
             bool any_off = false;
             for (int q = 0; q < fa.n; ++q) { if (enabled(fa, e, q)) r.q.push_back((uint16_t)q); else any_off = true; }
@@ -934,6 +941,7 @@ static uint32_t config_fingerprint() {
     mix(EVENT_COUNT); mix((uint32_t)g_ctrl); mix((uint32_t)(g_ctrl >> 32));
     for (const Factor& f : g_F) {
         mix((uint32_t)f.n); mix((uint32_t)f.node); mix((uint32_t)f.decides);
+        mix((uint32_t)f.dmask); mix((uint32_t)(f.dmask >> 32));
         for (int q = 0; q < f.n; ++q) mix(pm_i8(f.d->init, q));
         for (int e = 0; e < EVENT_COUNT; ++e) {
             mix(tcnt(f, e));
@@ -1844,7 +1852,7 @@ static std::vector<uint8_t> tables_bytes() {
     for (int fi : my_factors()) {
         const Factor& f = g_F[fi];
         uint32_t id = (uint32_t)fi, n = (uint32_t)f.n; int32_t dc = f.decides;
-        put(&id, 4); put(&dc, 4); put(&n, 4);
+        put(&id, 4); put(&dc, 4); put(&f.dmask, 8); put(&n, 4);
         for (int q = 0; q < f.n; ++q) { int8_t v = pm_i8(f.d->init, q); put(&v, 1); }
         for (int e = 0; e < EVENT_COUNT; ++e) {
             uint16_t c = (uint16_t)tcnt(f, e); put(&c, 2);

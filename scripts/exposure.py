@@ -56,15 +56,15 @@ def mono(t, names):
 
 
 def locs(problem, names):
+    """The UltraDES controllers of the LOC header: (name, states, transitions, alphabet, agent, decides)."""
     t = open(os.path.join(ENGINE, f'supervisor_loc_{problem}.h')).read()
     out = []
-    for m in re.finditer(r'// LOC_(\w+): decides \w+ \(agent (\w+)\), (\d+) states, (\d+) transitions, alphabet \[([^\]]*)\]', t):
-        alpha = set(re.findall(r"'([^']+)'", m.group(5)))
-        out.append((f'L{m.group(1)}', int(m.group(3)), int(m.group(4)), alpha | {m.group(1)}, m.group(2), m.group(1)))
-    agents = []
-    for x in out:
-        if x[4] not in agents:
-            agents.append(x[4])
+    for m in re.finditer(r"// (LOC\(.*?\)): agent (\w+), decides \[([^\]]*)\], (\d+) states, (\d+) transitions, alphabet \[([^\]]*)\]", t):
+        dec = re.findall(r"'([^']+)'", m.group(3))
+        alpha = set(re.findall(r"'([^']+)'", m.group(6)))
+        out.append((m.group(1), int(m.group(4)), int(m.group(5)), alpha, m.group(2), dec))
+    agents = re.search(r'LOC_AGENT_NAMES\[\] = \{([^}]*)\}', t).group(1)
+    agents = re.findall(r'"([^"]+)"', agents)
     return out, agents
 
 
@@ -76,7 +76,7 @@ def report(problem, label, nodes, names, trace, total_states, total_trans, ctrl_
         alpha = set().union(*[h[3] for h in held])
         told = sum(1 for e in trace if e in alpha)
         dec = sorted({c for h in held for c in ctrl_of(h)}, key=lambda e: names.index(e))
-        L.append(f'| {problem} | {label} | {j} | {" ".join(h[0] for h in held)} | {st} ({100 * st / total_states:.0f} %) | '
+        L.append(f'| {problem} | {label} | {j} | {" ".join(re.sub(r"LOC\(Sup\((.*)\), \((\w+)\)\)", r"LOC(\1; \2)", h[0]).replace("||", "‖") for h in held)} | {st} ({100 * st / total_states:.0f} %) | '
                  f'{tr} ({100 * tr / total_trans:.0f} %) | {len(alpha)} of {len(names)} | {told} of {len(trace)} | {" ".join(dec)} |')
     return L
 
@@ -101,8 +101,9 @@ def main():
         L += report(short, f'local modular, {M} nodes', [(i + 1, [lm[i]]) for i in range(M)], names, trace,
                     ref_states, ref_trans, disables)
         A = len(agents)
-        nodes = [(a + 1, [x for x in lo if x[4] == agents[a]]) for a in range(A)]
-        L += report(short, f'localized, {A} nodes', nodes, names, trace, ref_states, ref_trans, lambda h: [h[5]])
+        M = {'cluster_tool_2': 2, 'cluster_tool_3': 3, 'fms': 8}[problem]     # the deployment of the scenarios
+        nodes = [(j + 1, [x for x in lo if 1 + agents.index(x[4]) * M // A == j + 1]) for j in range(M)]
+        L += report(short, f'localized (UltraDES), {M} nodes', nodes, names, trace, ref_states, ref_trans, lambda h: h[5])
     text = '# O que uma leitura da memória de um nó expõe\n\n' \
         'Gerado por `scripts/exposure.py` a partir dos cabeçalhos. A participação é sobre o monolítico ' \
         '(cluster tools) ou sobre a soma dos modulares locais (FMS, sem monolítico no cabeçalho).\n\n' + '\n'.join(L) + '\n'
