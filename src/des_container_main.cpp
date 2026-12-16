@@ -72,6 +72,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -143,7 +144,7 @@ static double env_ms(const char* name) {
 // multiplication) and mbedtls_ecp_muladd (a point addition when both scalars
 // are 1, as pt_add() calls it; a signature check otherwise); the engine is not
 // touched. Counted apart between events ([0]) and in a step ([1]).
-static uint64_t g_n_mul[2], g_n_add[2], g_n_ver[2];
+static std::atomic<uint64_t> g_n_mul[2], g_n_add[2], g_n_ver[2];   // the plant's units count from their threads
 
 // ── 3. emulate the ESP32-S3 in the steps (OFF by default) ───────────────────
 // A step on the boards costs what its operations cost there. With
@@ -159,7 +160,10 @@ static uint64_t g_n_mul[2], g_n_add[2], g_n_ver[2];
 // fit the rows of PHE-SCT (133.5 ms with 5.3 cells on average for the
 // 2-cluster tool, 162.5 ms with 43.5 for the 3-cluster tool); a zero test took
 // 124.3 ms (DES_EMU_ZT_MS = 10.7) and re-randomizing a cell 17.7 ms
-// (DES_EMU_RR_MS). DES_EMU_ADD_MS charges every point addition instead (the
+// (DES_EMU_RR_MS). The signing of a step's record by a node (a multiplication)
+// and its check by the plant's unit (a double multiplication, as two) are
+// charged too, although they happen between events, as on the boards (t_emu).
+// DES_EMU_ADD_MS charges every point addition instead (the
 // older, coarser model; 0 by default). Only the steps are emulated: the boot and
 // the stock run at this machine's speed and are converted from their counts
 // (scripts/summarize.py). Sleeping, not spinning: a board has a core of its
@@ -189,7 +193,7 @@ extern "C" int __wrap_mbedtls_ecp_mul(mbedtls_ecp_group* grp, mbedtls_ecp_point*
                                       const mbedtls_mpi* m, const mbedtls_ecp_point* P,
                                       int (*f_rng)(void*, unsigned char*, size_t), void* p_rng) {
     uint64_t t0 = des_micros();
-    int s = g_in_step ? 1 : 0;
+    int s = (g_in_step || t_emu) ? 1 : 0;
     int ret = __real_mbedtls_ecp_mul(grp, R, m, P, f_rng, p_rng);
     ++g_n_mul[s];
     if (s && g_emu_mul_us) emulate(t0, g_emu_mul_us);
@@ -202,9 +206,9 @@ extern "C" int __wrap_mbedtls_ecp_muladd(mbedtls_ecp_group* grp, mbedtls_ecp_poi
                                          const mbedtls_mpi* m, const mbedtls_ecp_point* P,
                                          const mbedtls_mpi* n, const mbedtls_ecp_point* Q) {
     uint64_t t0 = des_micros();
-    int s = g_in_step ? 1 : 0;
+    int s = (g_in_step || t_emu) ? 1 : 0;
     int ret = __real_mbedtls_ecp_muladd(grp, R, m, P, n, Q);
-    if (m == &g_one && n == &g_one) {
+    if (mbedtls_mpi_cmp_int(m, 1) == 0 && mbedtls_mpi_cmp_int(n, 1) == 0) {
         ++g_n_add[s];
         if (s && g_emu_add_us) emulate(t0, g_emu_add_us);
     } else {
@@ -293,8 +297,8 @@ static void print_result(int code) {
     printf("\"ops\":{\"mul_idle\":%llu,\"add_idle\":%llu,\"ver_idle\":%llu,\"mul_step\":%llu,\"add_step\":%llu,"
            "\"ver_step\":%llu},\"emu_mul_ms\":%.3f,\"emu_add_ms\":%.3f,\"pace_us\":%u,\"loss_pct\":%d,"
            "\"tx\":%u,\"rx\":%u,\"resent\":%u,\"nacks\":%u,\"auth_bad\":%u,\"halt\":\"%s\",\"exit\":%d}\n",
-           (unsigned long long)g_n_mul[0], (unsigned long long)g_n_add[0], (unsigned long long)g_n_ver[0],
-           (unsigned long long)g_n_mul[1], (unsigned long long)g_n_add[1], (unsigned long long)g_n_ver[1],
+           (unsigned long long)g_n_mul[0].load(), (unsigned long long)g_n_add[0].load(), (unsigned long long)g_n_ver[0].load(),
+           (unsigned long long)g_n_mul[1].load(), (unsigned long long)g_n_add[1].load(), (unsigned long long)g_n_ver[1].load(),
            g_emu_mul_us / 1000.0, g_emu_add_us / 1000.0, (unsigned)g_pace_us, g_loss_pct,
            (unsigned)g_tx, (unsigned)g_rx, (unsigned)g_resent, (unsigned)g_nacks, (unsigned)g_auth_bad,
            g_halt ? g_halt_why : "", code);

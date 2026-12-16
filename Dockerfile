@@ -43,11 +43,11 @@ RUN set -eu; mkdir -p /out; pids=""; \
       g++ -std=c++17 -O2 -Wall -Wextra -Iengine \
           -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" $loc $cheat -DDES_CURVE="$DES_CURVE" \
           -o "/out/des_node_${p}" src/des_container_main.cpp \
-          -Wl,--wrap=mbedtls_ecp_mul -Wl,--wrap=mbedtls_ecp_muladd -l:libmbedcrypto.a & \
+          -Wl,--wrap=mbedtls_ecp_mul -Wl,--wrap=mbedtls_ecp_muladd -l:libmbedcrypto.a -pthread & \
       pids="$pids $!"; \
       g++ -std=c++17 -O2 -Wall -Wextra -Iengine \
           -DDES_DATA_HEADER="\"supervisor_data_${p}.h\"" $loc -DDES_CURVE="$DES_CURVE" \
-          -o "/out/des_audit_${p}" src/des_audit.cpp -l:libmbedcrypto.a & \
+          -o "/out/des_audit_${p}" src/des_audit.cpp -l:libmbedcrypto.a -pthread & \
       pids="$pids $!"; \
     done; \
     for x in $pids; do wait "$x"; done; \

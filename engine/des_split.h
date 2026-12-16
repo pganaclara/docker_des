@@ -81,6 +81,11 @@
 #include <math.h>
 #include <algorithm>
 #include <vector>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 // ── platform ─────────────────────────────────────────────────────────────────
 #if defined(ARDUINO)
@@ -185,6 +190,9 @@ static const char* des_id_pub(int node);
 // Set while the node computes a step (from the event to the decisions), and
 // clear between events; a platform may time or emulate the step's operations.
 static volatile bool g_in_step = false;
+// Set by a thread while it does work that the boards do between events and
+// that the platform should also time or emulate: signing and checking a step's record.
+static thread_local bool t_emu = false;
 // Percentage of the received frames dropped on purpose, to test the resends
 // (the platform sets it; 0 in a deployment).
 static int g_loss_pct = 0;
@@ -1234,6 +1242,8 @@ struct PNode {
     uint8_t  sign[SIGN_PAY];
     uint32_t sign_k = 0xFFFFFFFFu;
     bool     recorded = false;
+    bool     sig_queued = false;             // its SIGN of this step handed to its unit
+    std::atomic<int> sig_result{0};          // the unit's verdict: 1 valid, 2 invalid
     uint32_t ready = 0;                      // READY(k): its stock for step k is ready
 };
 static PPhase   p_phase = P_KEY;
@@ -1242,15 +1252,39 @@ static int      p_ev = -1;                   // event of step p_k
 static PNode    p_nodes[DES_MAX_NODES];
 static std::vector<uint8_t> p_row;           // per row: its sum and D, as received
 static std::vector<int8_t>  p_bit;           // per row: its last decision, 1 = allowed
-static std::vector<int>     p_ztq;           // rows to test
-static int      p_expect = 0, p_tested = 0;
+static std::atomic<int>     p_done{0};       // rows tested this step, by the units
+static int      p_expect = 0;
 static int8_t   p_dec[EVENT_COUNT];          // 1 allowed, 0 not
 static std::vector<int> p_q, p_qref, p_qpl;  // the oracle: states in clear
 static uint32_t p_records = 0, p_t_progress = 0;
 static int      p_pass = 0, p_fail = 0, p_checked = 0;
 static uint64_t p_t0 = 0, p_zt_us = 0, p_first_us = 0;
+static std::atomic<uint64_t> p_zt_us_units{0};
 static Stat     st_total, st_zt, st_first;
-static uint32_t p_steps = 0, p_rng = 0, p_rows_tested = 0;
+static uint32_t p_steps = 0, p_rng = 0;
+static std::atomic<uint32_t> p_rows_tested{0};
+
+// The plant side has one UNIT per supervisor node — with the localized
+// supervisors, the input/output of the components that node controls — and
+// the units work in parallel: each tests the rows of its node as they arrive
+// (V + D - k_0 U) and checks its node's signed record. A unit has its own copy
+// of the curve and its own random generator, so that the units share nothing
+// but the queue of their node and the plant's share. On the boards each unit
+// would be a core or a board of its own.
+struct Job { int row; };                     // a row to test; -1: the node's SIGN of this step
+struct Unit {
+    int j = 0;
+    std::mutex m; std::condition_variable cv; std::deque<Job> q;
+    mbedtls_ecp_group grp; mbedtls_mpi negk, one;
+    mbedtls_ctr_drbg_context drbg; mbedtls_entropy_context ent;
+    mbedtls_ecp_point idpub;
+};
+static Unit* p_units[DES_MAX_NODES];
+static void unit_push(int j, Job jb) {
+    Unit* u = p_units[j];
+    { std::lock_guard<std::mutex> lk(u->m); u->q.push_back(jb); }
+    u->cv.notify_one();
+}
 static uint32_t p_t_run0 = 0, p_t_run = 0;   // first event .. last decision, signatures included
 
 static int sup_count() { return NN - 1; }
@@ -1295,7 +1329,7 @@ static int choose_event() {
 
 static void begin_step() {
     p_row.assign(g_rows.size() * DECS_ITEM, 0);
-    p_ztq.clear(); p_tested = 0; p_expect = 0;
+    p_done.store(0); p_zt_us_units.store(0); p_expect = 0;
     for (int j = 1; j < NN; ++j) {
         PNode& nd = p_nodes[j];
         step_rows(j, p_k, p_ev, nd.expect);
@@ -1303,7 +1337,7 @@ static void begin_step() {
         nd.decs.reset(T_DECS, p_k);
         nd.hd.assign((size_t)32 * nd.expect.size(), 0);
         nd.t_step = nd.t_nack = des_millis();
-        nd.recorded = false;
+        nd.recorded = false; nd.sig_queued = false; nd.sig_result.store(0);
     }
     p_zt_us = 0; p_first_us = 0;
     p_t0 = des_micros(); p_t_progress = des_millis();
@@ -1366,6 +1400,7 @@ static void next_step() {
 // Every expected row of step p_k is tested.
 static void decided() {
     g_in_step = false;
+    p_zt_us = p_zt_us_units.load();
     uint64_t total = des_micros() - p_t0;
     for (int e = 0; e < EVENT_COUNT; ++e) p_dec[e] = 1;
     for (size_t r = 0; r < g_rows.size(); ++r) if (!p_bit[r]) p_dec[g_rows[r].ev] = 0;
@@ -1415,33 +1450,114 @@ static void decided() {
     p_phase = P_WAIT;                              // the next event, once signed and ready
 }
 
-// The SIGN of node j for step p_k: its h_k must be the plant's, and its
-// signature valid. The [audit] line is the plant's evidence.
+// The SIGN of node j for step p_k: its h_k must be the plant's (checked
+// here), and its signature valid (checked by the node's unit, in parallel
+// with the others). The [audit] line is the plant's evidence.
 static void check_record(int j) {
     PNode& nd = p_nodes[j];
     if (nd.recorded || nd.sign_k != p_k) return;                   // not here yet
-    uint8_t m[53];
-    signed_msg(j, p_k, nd.sign, m);
-    if (memcmp(nd.sign, g_chain[j], 32) != 0) { halt("a supervisor node signed a record that differs from what the plant exchanged"); return; }
-    if (cr_verify(j, m, sizeof(m), nd.sign + 32)) { halt("a supervisor node's signature of the step is wrong"); return; }
+    if (!nd.sig_queued) {
+        if (memcmp(nd.sign, g_chain[j], 32) != 0) { halt("a supervisor node signed a record that differs from what the plant exchanged"); return; }
+        nd.sig_queued = true;
+        unit_push(j, Job{-1});
+        return;
+    }
+    int v = nd.sig_result.load();
+    if (v == 0) return;
+    if (v != 1) { halt("a supervisor node's signature of the step is wrong"); return; }
     nd.recorded = true; ++p_records;
     char h[65], sg[2 * SIG_BYTES + 1];
     hex_out(nd.sign, 32, h); hex_out(nd.sign + 32, SIG_BYTES, sg);
     DES_LOG("[audit] %d %u %s %s\n", j, (unsigned)p_k, h, sg);
 }
 
-// One row whose sum and D are in: V + D - k_0 U.
-static void zt_one() {
-    uint64_t t0 = des_micros();
-    int r = p_ztq.front(); p_ztq.erase(p_ztq.begin());
-    const uint8_t* it = &p_row[(size_t)r * DECS_ITEM];
-    int bit = cr_zero_test(it + 2, it + 2 + CELL_RAW, 1);
-    if (bit < 0) { halt("zero test failed"); return; }
-    EMU(EMU_ZT, 0, t0);
-    p_bit[r] = (int8_t)bit;                         // the sum of the allowing states: 1 = allowed
-    p_zt_us += des_micros() - t0;
-    ++p_rows_tested;
-    if (++p_tested == p_expect) decided();
+// A unit's own point arithmetic (its copy of the curve).
+static int u_from_raw(Unit* u, const uint8_t* raw, mbedtls_ecp_point* P) {
+    if (pt_raw_is_inf(raw)) return mbedtls_ecp_set_zero(P);
+    uint8_t b[1 + PT_RAW]; b[0] = 0x04; memcpy(b + 1, raw, PT_RAW);
+    int ret = mbedtls_ecp_point_read_binary(&u->grp, P, b, sizeof(b));
+    if (ret == 0) ret = mbedtls_ecp_check_pubkey(&u->grp, P);
+    return ret;
+}
+static int u_add(Unit* u, mbedtls_ecp_point* R, mbedtls_ecp_point* A, mbedtls_ecp_point* B) {
+    if (mbedtls_ecp_is_zero(A)) return mbedtls_ecp_copy(R, B);
+    if (mbedtls_ecp_is_zero(B)) return mbedtls_ecp_copy(R, A);
+    return mbedtls_ecp_muladd(&u->grp, R, &u->one, A, &u->one, B);
+}
+// V + D - k_0 U: 1 if the row encrypts a nonzero value, 0 if zero, < 0 on error.
+static int u_zero_test(Unit* u, const uint8_t cell[CELL_RAW], const uint8_t D[PT_RAW]) {
+    mbedtls_ecp_point U, R, P, T;
+    mbedtls_ecp_point_init(&U); mbedtls_ecp_point_init(&R); mbedtls_ecp_point_init(&P); mbedtls_ecp_point_init(&T);
+    int ret = u_from_raw(u, cell, &U);
+    if (ret == 0) ret = u_from_raw(u, cell + PT_RAW, &R);
+    if (ret == 0) ret = u_from_raw(u, D, &P);
+    if (ret == 0) ret = u_add(u, &T, &R, &P);
+    if (ret == 0) ret = mbedtls_ecp_is_zero(&U) ? mbedtls_ecp_set_zero(&P)
+                      : mbedtls_ecp_mul(&u->grp, &P, &u->negk, &U, mbedtls_ctr_drbg_random, &u->drbg);
+    if (ret == 0) ret = u_add(u, &R, &T, &P);
+    int bit = ret == 0 ? (mbedtls_ecp_is_zero(&R) ? 0 : 1) : (ret < 0 ? ret : -1);
+    mbedtls_ecp_point_free(&U); mbedtls_ecp_point_free(&R); mbedtls_ecp_point_free(&P); mbedtls_ecp_point_free(&T);
+    return bit;
+}
+// Schnorr: zG - cX = R, on the unit's curve.
+static int u_schnorr_check(Unit* u, const uint8_t* pre, size_t n, const uint8_t sig[SIG_BYTES]) {
+    mbedtls_ecp_point R, T; mbedtls_ecp_point_init(&R); mbedtls_ecp_point_init(&T);
+    mbedtls_mpi c, nc, z, x; mbedtls_mpi_init(&c); mbedtls_mpi_init(&nc); mbedtls_mpi_init(&z); mbedtls_mpi_init(&x);
+    std::vector<uint8_t> m(pre, pre + n); m.insert(m.end(), sig, sig + PT_RAW);
+    uint8_t h[32];
+    int ret = u_from_raw(u, sig, &R);
+    if (ret == 0) ret = mbedtls_mpi_read_binary(&z, sig + PT_RAW, SC_BYTES);
+    if (ret == 0) ret = mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), m.data(), m.size(), h);
+    if (ret == 0) ret = mbedtls_mpi_read_binary(&x, h, sizeof(h));
+    if (ret == 0) ret = mbedtls_mpi_mod_mpi(&c, &x, &u->grp.N);
+    if (ret == 0) ret = mbedtls_mpi_sub_mpi(&nc, &u->grp.N, &c);
+    if (ret == 0) ret = mbedtls_ecp_muladd(&u->grp, &T, &z, &u->grp.G, &nc, &u->idpub);
+    if (ret == 0 && mbedtls_ecp_point_cmp(&T, &R) != 0) ret = -1;
+    mbedtls_ecp_point_free(&R); mbedtls_ecp_point_free(&T);
+    mbedtls_mpi_free(&c); mbedtls_mpi_free(&nc); mbedtls_mpi_free(&z); mbedtls_mpi_free(&x);
+    return ret;
+}
+static void unit_main(Unit* u) {
+    for (;;) {
+        Job jb;
+        {
+            std::unique_lock<std::mutex> lk(u->m);
+            u->cv.wait(lk, [u] { return !u->q.empty(); });
+            jb = u->q.front(); u->q.pop_front();
+        }
+        PNode& nd = p_nodes[u->j];
+        if (jb.row < 0) {                                          // the node's signed record
+            uint8_t m[53];
+            signed_msg(u->j, nd.sign_k, nd.sign, m);
+            t_emu = true;
+            int ret = u_schnorr_check(u, m, sizeof(m), nd.sign + 32);
+            t_emu = false;
+            nd.sig_result.store(ret == 0 ? 1 : 2);
+            continue;
+        }
+        uint64_t t0 = des_micros();
+        const uint8_t* it = &p_row[(size_t)jb.row * DECS_ITEM];
+        int bit = u_zero_test(u, it + 2, it + 2 + CELL_RAW);
+        EMU(EMU_ZT, 0, t0);
+        p_bit[jb.row] = (int8_t)(bit < 0 ? 2 : bit);               // 2: failed (halts in the main loop)
+        p_zt_us_units += des_micros() - t0;
+        ++p_rows_tested;
+        p_done.fetch_add(1);
+    }
+}
+static void units_start() {
+    for (int j = 1; j < NN; ++j) {
+        Unit* u = new Unit(); u->j = j;
+        mbedtls_ecp_group_init(&u->grp); mbedtls_mpi_init(&u->negk); mbedtls_mpi_init(&u->one);
+        mbedtls_ctr_drbg_init(&u->drbg); mbedtls_entropy_init(&u->ent); mbedtls_ecp_point_init(&u->idpub);
+        mbedtls_ecp_group_load(&u->grp, DES_ECP_ID);
+        mbedtls_mpi_copy(&u->negk, &g_neg_k); mbedtls_mpi_lset(&u->one, 1);
+        mbedtls_ecp_copy(&u->idpub, &g_idpub[j]);
+        char pers[24]; snprintf(pers, sizeof(pers), "des_split unit %d", j);
+        mbedtls_ctr_drbg_seed(&u->drbg, mbedtls_entropy_func, &u->ent, (const uint8_t*)pers, strlen(pers));
+        p_units[j] = u;
+        std::thread(unit_main, u).detach();
+    }
 }
 
 static void plant_handle(const Frame& f) {
@@ -1471,7 +1587,7 @@ static void plant_handle(const Frame& f) {
         p_t_progress = des_millis();
         memcpy(&p_row[(size_t)r * DECS_ITEM], it, DECS_ITEM);
         cr_sha256(it, DECS_ITEM, &nd.hd[(size_t)32 * h->chunk]);
-        p_ztq.push_back(r);
+        unit_push(j, Job{(int)r});
         break;
     }
     }
@@ -1550,6 +1666,7 @@ static void plant_setup() {
     if (cr_keygen(nullptr, g_keys[0])) { halt("key generation failed"); return; }
     memcpy(g_keys[0] + KEY_MSG, g_commit, 32);
     memset(g_keys[0] + KEY_MSG + 32, 0, PT_RAW);
+    units_start();
     bench_clear();
 }
 
@@ -1562,9 +1679,10 @@ static bool plant_loop() {                         // true if it did some work
         if (now - g_t_key > 500) send_key();
         break;
     case P_STEP: {
-        if (p_expect == 0) { decided(); return true; }
-        if (!p_ztq.empty()) { zt_one(); work = true; }
-        if (g_halt || p_phase != P_STEP) break;
+        if (p_done.load() == p_expect) {
+            for (size_t r = 0; r < g_rows.size(); ++r) if (p_bit[r] == 2) { halt("zero test failed"); return false; }
+            decided(); return true;
+        }
         for (int j = 1; j < NN; ++j) {             // what is missing, asked for again
             PNode& nd = p_nodes[j];
             int n = (int)nd.expect.size();
@@ -1728,7 +1846,10 @@ static void record_step() {
     uint8_t m[53];
     signed_msg(g_me, s_k, g_chain[g_me], m);
     memcpy(s_sign, g_chain[g_me], 32);
-    if (cr_sign(m, sizeof(m), s_sign + 32)) { halt("signing failed"); return; }
+    t_emu = true;                                   // the board signs between events too
+    int ret = cr_sign(m, sizeof(m), s_sign + 32);
+    t_emu = false;
+    if (ret) { halt("signing failed"); return; }
     send_simple(T_SIGN, DES_PLANT, s_k, s_sign, SIGN_PAY);
 }
 // A test of what reads of the node's memory between steps can relate: the
