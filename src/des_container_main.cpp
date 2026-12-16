@@ -276,20 +276,24 @@ static void print_result(int code) {
     int states = 0; for (const Factor& f : g_F) states += f.n;
     printf("@@RESULT {\"node\":%d,\"role\":\"%s\",\"nodes\":%d,\"family\":\"%s\",\"data\":\"%s\","
            "\"curve\":%d,\"config\":\"%08x\",\"factors\":%d,\"states\":%d,\"rows\":%d,"
-           "\"steps\":%u,\"planner\":%s,\"cores\":%d,\"rerand\":%d,\"constwork\":%d,\"changed_rows\":%d,\"local_events\":%d,",
+           "\"steps\":%u,\"planner\":%s,\"cores\":%d,\"rerand\":%d,\"constwork\":%d,\"changed_rows\":%d,\"local_events\":%d,\"plants_in_nodes\":%d,",
            g_me, g_me == DES_PLANT ? "plant" : "supervisor", NN, family_name(g_dep.family), DES_DATA_HEADER,
            DES_CURVE, (unsigned)g_cfg, (int)g_F.size(), states, (int)g_rows.size(),
            (unsigned)(g_me == DES_PLANT ? p_steps : s_steps), g_dep.steps ? "true" : "false", g_cores,
-           g_dep.rerand, g_dep.constwork, g_dep.changed_rows, g_dep.local_events);
+           g_dep.rerand, g_dep.constwork, g_dep.changed_rows, g_dep.local_events, g_dep.plants_in_nodes);
     if (g_me == DES_PLANT) {
         printf("\"decisions\":\"%s\",\"checked\":%d,\"failed\":%d,\"decisions_checked\":%d,"
                "\"step_ms\":{\"mean\":%.3f,\"sd\":%.3f,\"min\":%.3f,\"max\":%.3f},"
                "\"first_ms\":%.3f,\"zt_ms\":%.3f,\"event_ms\":%.3f,\"rows_tested\":%u,\"clear_us\":%.3f,"
-               "\"records\":%u,\"signed\":%u,",
+               "\"records\":%u,\"signed\":%u,\"unctrl_ms\":%u,\"unctrl_fired\":%u,\"unctrl_late\":%u,"
+               "\"late_mean_ms\":%.3f,\"late_max_ms\":%u,\"wait_ms\":%llu,\"run_ms\":%u,",
                p_fail ? "FAIL" : "PASS", p_pass + p_fail, p_fail, p_checked,
                st_total.mean(), st_total.sd(), st_total.n ? st_total.lo : 0.0, st_total.hi,
-               st_first.mean(), st_zt.mean(), p_steps ? (double)p_t_run / p_steps : 0.0,
-               (unsigned)p_rows_tested, p_clear_us, (unsigned)p_records, (unsigned)p_signed);
+               st_first.mean(), st_zt.mean(), p_steps ? (double)(p_t_run - p_wait_ms) / p_steps : 0.0,
+               (unsigned)p_rows_tested, p_clear_us, (unsigned)p_records, (unsigned)p_signed,
+               (unsigned)g_dep.unctrl_ms, (unsigned)p_unc_fired, (unsigned)p_unc_late,
+               p_unc_fired ? (double)p_late_sum / p_unc_fired : 0.0, (unsigned)p_late_max,
+               (unsigned long long)p_wait_ms, (unsigned)p_t_run);
     } else if (g_keys_done || s_c.size()) {
         int st = 0; for (int f : my_factors()) st += g_F[f].n;
         printf("\"held\":[");
@@ -336,6 +340,8 @@ int main(int argc, char** argv) {
     dep.changed_rows = env_u32("DES_CHANGED_ROWS", 0) != 0;
     dep.local_events = env_u32("DES_LOCAL_EVENTS", 1) != 0;
     dep.sign_every = env_u32("DES_SIGN_EVERY", 10);
+    dep.plants_in_nodes = env_u32("DES_PLANTS_IN_NODES", 0) != 0;
+    dep.unctrl_ms = env_u32("DES_UNCTRL_MS", 0);
     g_dump = env_u32("DES_DUMP", 0) != 0;
     g_cores = (int)env_u32("DES_CORES", 1); if (g_cores < 1) g_cores = 1; if (g_cores > 2) g_cores = 2;
     if (dep.family < 0) { fprintf(stderr, "DES_FAMILY must be MONO, LMOD, LMOD_RED or LOC\n"); return 3; }

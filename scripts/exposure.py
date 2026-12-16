@@ -3,9 +3,10 @@
 
     python3 scripts/exposure.py
 
-For each problem (2- and 3-cluster tool, FMS) and deployment (the monolithic
-supervisor on one node, as on the two boards; the local modular supervisors;
-the localized controllers, one node per agent), and for every node:
+For each problem (the cluster tools with 2 to 5 clusters, FMS) and deployment
+(the monolithic supervisor on one node, as on the two boards; the local modular
+supervisors; the localized controllers in blocks of agents; one node per plant
+component, holding its plant, encrypted, and its controllers), and every node:
   - the share of the supervisor's tables it holds (states and transitions);
   - the share of the events it learns (its alphabet: with local events it is
     told only those), and the share of the steps of the header's trace in
@@ -65,14 +66,22 @@ def locs(problem, names):
         out.append((m.group(1), int(m.group(4)), int(m.group(5)), alpha, m.group(2), dec))
     agents = re.search(r'LOC_AGENT_NAMES\[\] = \{([^}]*)\}', t).group(1)
     agents = re.findall(r'"([^"]+)"', agents)
-    return out, agents
+    plants = []
+    for m in re.finditer(r"// plant component (\w+): (\d+) states, alphabet \[([^\]]*)\]", t):
+        k = len(plants)
+        cnt = re.search(rf'pl{k}_tcnt\[\] PROGMEM = \{{([^}}]*)\}}', t).group(1)
+        tr = sum(int(x) for x in cnt.replace('\n', ' ').split(',') if x.strip())
+        plants.append((m.group(1), int(m.group(2)), tr, set(re.findall(r"'([^']+)'", m.group(3)))))
+    return out, agents, plants
 
 
 def report(problem, label, nodes, names, trace, total_states, total_trans, ctrl_of):
+    """held: tables of the supervisor (counted in the shares) and plant components ('plant' in h[0])."""
     L = []
     for j, held in nodes:
-        st = sum(h[1] for h in held)
-        tr = sum(h[2] for h in held)
+        sup = [h for h in held if not h[0].startswith('plant ')]
+        st = sum(h[1] for h in sup)
+        tr = sum(h[2] for h in sup)
         alpha = set().union(*[h[3] for h in held])
         told = sum(1 for e in trace if e in alpha)
         dec = sorted({c for h in held for c in ctrl_of(h)}, key=lambda e: names.index(e))
@@ -84,29 +93,42 @@ def report(problem, label, nodes, names, trace, total_states, total_trans, ctrl_
 def main():
     L = ['| problem | deployment | node | holds | states (share) | transitions (share) | events of its alphabet | steps of the trace it is told | decisions it computes |',
          '|---|---|---|---|---|---|---|---|---|']
-    for problem, short in (('cluster_tool_2', 'ct2'), ('cluster_tool_3', 'ct3'), ('fms', 'FMS')):
+    scen = {'cluster_tool_2': 2, 'cluster_tool_3': 3, 'cluster_tool_4': 4, 'cluster_tool_5': 5, 'fms': 8}
+    for problem, short in (('cluster_tool_2', 'ct2'), ('cluster_tool_3', 'ct3'), ('cluster_tool_4', 'ct4'),
+                           ('cluster_tool_5', 'ct5'), ('fms', 'FMS')):
+        if not os.path.exists(os.path.join(ENGINE, f'supervisor_loc_{problem}.h')):
+            continue
         t, names, trace = data(problem)
         ctrl = {e for e in names if int(e[-1]) % 2 == 1}
         lm = factors_from_data(t, names, 'lm', 'S')
         mo = mono(t, names)
-        lo, agents = locs(problem, names)
+        lo, agents, plants = locs(problem, names)
         ref_states = (mo or lm)[0][1] if mo else sum(x[1] for x in lm)
         ref_trans = (mo or lm)[0][2] if mo else sum(x[2] for x in lm)
 
         def disables(h):
-            return sorted(h[3] & ctrl)
+            return [] if h[0].startswith('plant ') else sorted(h[3] & ctrl)
         if mo:
             L += report(short, 'monolithic, 1 node', [(1, mo)], names, trace, ref_states, ref_trans, disables)
         M = len(lm)
         L += report(short, f'local modular, {M} nodes', [(i + 1, [lm[i]]) for i in range(M)], names, trace,
                     ref_states, ref_trans, disables)
         A = len(agents)
-        M = {'cluster_tool_2': 2, 'cluster_tool_3': 3, 'fms': 8}[problem]     # the deployment of the scenarios
+        M = scen[problem]     # the deployment of the scenarios
         nodes = [(j + 1, [x for x in lo if 1 + agents.index(x[4]) * M // A == j + 1]) for j in range(M)]
         L += report(short, f'localized (UltraDES), {M} nodes', nodes, names, trace, ref_states, ref_trans, lambda h: h[5])
+        # one node per plant component (DES_PLANTS_IN_NODES=1): its controllers and its plant, which
+        # decides (encrypted) every event of the component; a plant with no controller gets a node of its own
+        order = agents + [p[0] for p in plants if p[0] not in agents]
+        nodes = [(j + 1, [x for x in lo if x[4] == a] + [('plant ' + p[0],) + p[1:] for p in plants if p[0] == a])
+                 for j, a in enumerate(order)]
+        L += report(short, f'one node per plant component, {len(order)} nodes', nodes, names, trace,
+                    ref_states, ref_trans, lambda h: h[5] if len(h) > 5 else [])
     text = '# O que uma leitura da memória de um nó expõe\n\n' \
         'Gerado por `scripts/exposure.py` a partir dos cabeçalhos. A participação é sobre o monolítico ' \
-        '(cluster tools) ou sobre a soma dos modulares locais (FMS, sem monolítico no cabeçalho).\n\n' + '\n'.join(L) + '\n'
+        '(cluster tools até 4 clusters) ou sobre a soma dos modulares locais (ct5 e FMS, sem monolítico no cabeçalho). ' \
+        'Na implantação com um nó por componente da planta, o nó guarda também o seu componente (cifrado, ' \
+        '"plant"), que não entra nas participações, mas entra no alfabeto.\n\n' + '\n'.join(L) + '\n'
     out = os.path.join(HERE, '..', 'docs', 'exposicao.md')
     open(out, 'w').write(text)
     print(text)

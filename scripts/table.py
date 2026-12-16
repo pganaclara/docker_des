@@ -73,6 +73,10 @@ def main(d):
             'records': sum(r['plant']['records'] for r in ok),
             'audit': [a for r in ok for a in r.get('audit', {}).values()],
             'problems': sorted({x for r in rs for x in r['problems']}),
+            'plants_in_nodes': p.get('plants_in_nodes', 0), 'unctrl_ms': p.get('unctrl_ms', 0),
+            'unctrl_fired': sum(r['plant'].get('unctrl_fired', 0) for r in ok),
+            'unctrl_late': sum(r['plant'].get('unctrl_late', 0) for r in ok),
+            'late_max_ms': max(r['plant'].get('late_max_ms', 0) for r in ok),
         }
         rows.append(row)
     json.dump(rows, open(os.path.join(d, 'tabela.json'), 'w'), indent=1)
@@ -88,6 +92,12 @@ def main(d):
                  f'{r["step_min"]:.1f} .. {r["step_max"]:.1f} | {r["zt_ms"]:.1f} | {r["event_ms"]:.1f} | '
                  f'{r["boot_here_s"]:.2f} | {r["decisions"]} {r["decisions_checked"]} | '
                  f'{r["resent"]} |')
+    T = [r for r in rows if r.get('unctrl_ms')]
+    if T:
+        L += ['', 'Timers (plant and controllers in the same container): an uncontrollable event so many ms after '
+              'the step that made it possible; late = the supervisors were still on an earlier event.', '',
+              '| scenario | timer (ms) | uncontrollable fired | late | max late (ms) |', '|---|---|---|---|---|']
+        L += [f'| {r["scenario"]} | {r["unctrl_ms"]} | {r["unctrl_fired"]} | {r["unctrl_late"]} | {r["late_max_ms"]} |' for r in T]
     text = '\n'.join(L) + '\n'
     open(os.path.join(d, 'tabela.md'), 'w').write(text)
     print(text)

@@ -181,6 +181,10 @@ struct DesDeploy {
     bool     changed_rows;           // only the rows of the controllers the event moved
     bool     local_events;           // a node is told only the events of its own alphabet
     uint32_t sign_every;             // a node signs its record every so many steps (and at boot and at the end)
+    bool     plants_in_nodes;        // LOC: each plant component, encrypted, on the node of its controllers
+    uint32_t unctrl_ms;              // > 0: the plant node fires the controllable events; an uncontrollable
+                                     // event happens this many ms after the step that made it possible
+                                     // (the operation of the machine, a timer); 0: as soon as it is chosen
 };
 
 // The identity keys (hex), from the platform: this node's private key, and
@@ -733,7 +737,7 @@ struct Factor {
     int off;                        // its first cell among its node's cells
     uint64_t alpha;                 // its alphabet: the events with transitions
     std::vector<int> toff;          // offset of e's pairs in trans
-    int decides;                    // LOC: the one event it decides; -1: every event it disables; -2: a set
+    int decides;                    // LOC: the one event it decides; -1: every event it disables; -2: a set; -3: a plant (every event it has)
     uint64_t dmask;                 // the events it decides (decides != -1)
     int agent;                      // LOC: the component it is deployed with; -1: none
     char name[16];
@@ -867,6 +871,25 @@ static bool build_tables() {
     }
 #if HAS_LOC
     for (int i = 0; i < PLANT_COUNT; ++i) g_Fpl.push_back(make_factor(&PLANT_SUPS[i]));
+    // Plants in the nodes: each plant component becomes a factor of its own,
+    // encrypted like the controllers, on the node of its agent (the controllers
+    // deployed with it). Its rows say whether each of its events is possible;
+    // with them the plant node needs no plant model to decide what can happen.
+    if (g_dep.plants_in_nodes) {
+        if (g_dep.family != DES_FAMILY_LOC) return false;
+        int A = LOC_AGENT_COUNT;
+        for (int i = 0; i < PLANT_COUNT; ++i) {
+            Factor f = make_factor(&PLANT_SUPS[i]);
+            f.decides = -3; f.dmask = f.alpha;
+            f.agent = -1;
+            for (int a = 0; a < LOC_AGENT_COUNT; ++a) if (strcmp(LOC_AGENT_NAMES[a], f.name) == 0) f.agent = a;
+            if (f.agent < 0) f.agent = A++;              // a plant with no controller: a node of its own
+            g_F.push_back(f);
+        }
+        if (g_F.size() > DES_MAX_FACTORS) return false;
+    }
+#else
+    if (g_dep.plants_in_nodes) return false;
 #endif
     for (int e = 0; e < EVENT_COUNT; ++e) if (derive_controllable(e)) g_ctrl |= 1ULL << e;
     int F = (int)g_F.size(), M = g_dep.sup_nodes;
@@ -919,7 +942,8 @@ static bool build_tables() {
     for (int f = 0; f < F; ++f) {
         const Factor& fa = g_F[f];
         for (int e = 0; e < EVENT_COUNT; ++e) {
-            if (!((g_ctrl >> e) & 1) || !in_alpha(fa, e)) continue;
+            if (!in_alpha(fa, e)) continue;
+            if (!((g_ctrl >> e) & 1) && fa.decides != -3) continue;    // only a plant says what can happen
             if (fa.decides != -1 && !((fa.dmask >> e) & 1)) continue;   // a controller decides only its own
             Row r; r.f = f; r.ev = e;
             bool any_off = false;
@@ -972,7 +996,7 @@ static uint32_t config_fingerprint() {
     mix(0x5350u + 10);                              // protocol version 10
     mix(DES_CURVE); mix((uint32_t)NN); mix((uint32_t)g_dep.family);
     mix(g_dep.steps); mix(g_dep.seed);
-    mix(g_dep.rerand); mix(g_dep.constwork); mix(g_dep.changed_rows); mix(g_dep.local_events); mix(g_dep.sign_every);
+    mix(g_dep.rerand); mix(g_dep.constwork); mix(g_dep.changed_rows); mix(g_dep.local_events); mix(g_dep.sign_every); mix(g_dep.plants_in_nodes);
     mix(EVENT_COUNT); mix((uint32_t)g_ctrl); mix((uint32_t)(g_ctrl >> 32));
     for (const Factor& f : g_F) {
         mix((uint32_t)f.n); mix((uint32_t)f.node); mix((uint32_t)f.decides);
@@ -1282,6 +1306,16 @@ static std::vector<int8_t>  p_bit;           // per row: its last decision, 1 = 
 static std::atomic<int>     p_done{0};       // rows tested this step, by the units
 static int      p_expect = 0;
 static int8_t   p_dec[EVENT_COUNT];          // 1 allowed, 0 not
+// The timers of the uncontrollable events (unctrl_ms): an uncontrollable
+// event that the decisions say is possible (with the plants in the nodes,
+// from the encrypted plant) is ARMED at the moment the event of that step was
+// sent, the start of the operation, and happens unctrl_ms later. It is LATE
+// if the plant node was not ready for it then (the supervisors had not yet
+// updated and decided): the real-time requirement of the deployment.
+static bool     p_arm_on[EVENT_COUNT];
+static uint32_t p_arm_t[EVENT_COUNT];
+static uint32_t p_unc_fired = 0, p_unc_late = 0, p_late_max = 0, p_wait_since = 0;
+static uint64_t p_wait_ms = 0, p_late_sum = 0;
 static std::vector<int> p_q, p_qref, p_qpl;  // the oracle: states in clear
 static uint32_t p_records = 0, p_signed = 0, p_t_progress = 0;   // records checked; of them, signatures verified
 static int      p_pass = 0, p_fail = 0, p_checked = 0;
@@ -1345,14 +1379,46 @@ static int8_t reference(int e) {
     for (size_t f = 0; f < R.size(); ++f) if (in_alpha(R[f], e) && !enabled(R[f], e, q[f])) return 0;
     return 1;
 }
-// The next event: of the trace, or the planner's, drawn among the events the
-// plant can do and, if controllable, the supervisors allow.
+// What can happen now: with the plants in the nodes, what the encrypted plant
+// and controllers decided; else the plant in clear and, if controllable, the
+// supervisors' decision.
+static bool avail(int e) {
+    return g_dep.plants_in_nodes ? p_dec[e] != 0 : possible(e) && (!((g_ctrl >> e) & 1) || p_dec[e]);
+}
+static bool due(int e, uint32_t now) { return p_arm_on[e] && now - p_arm_t[e] >= g_dep.unctrl_ms; }
+#define EV_WAIT (-2)                         // an uncontrollable event will happen: its timer runs
+// The next event: of the trace, or the planner's, drawn among the events that
+// can happen. With the timers (unctrl_ms) the planner fires an uncontrollable
+// event when its timer ends (the oldest first) and otherwise draws among the
+// controllable events allowed; the trace waits for the timer of each
+// uncontrollable event it has.
 static int choose_event() {
-    if (!g_dep.steps) return pm_u16(SIM_SEQ, p_k);
+    uint32_t now = des_millis();
+    if (!g_dep.steps) {
+        int e = pm_u16(SIM_SEQ, p_k);
+        if (g_dep.unctrl_ms && !((g_ctrl >> e) & 1) && p_arm_on[e] && !due(e, now)) return EV_WAIT;
+        return e;
+    }
     int cand[EVENT_COUNT], n = 0;
-    for (int e = 0; e < EVENT_COUNT; ++e)
-        if (possible(e) && (!((g_ctrl >> e) & 1) || p_dec[e])) cand[n++] = e;
-    if (n == 0) return -1;
+    if (g_dep.unctrl_ms) {
+        int best = -1; bool armed = false;
+        for (int e = 0; e < EVENT_COUNT; ++e) {
+            if ((g_ctrl >> e) & 1 || !p_arm_on[e]) continue;
+            armed = true;
+            if (due(e, now) && (best < 0 || (int32_t)(p_arm_t[e] - p_arm_t[best]) < 0)) best = e;
+        }
+        if (best >= 0) return best;
+        // A controllable event is held back while a timer would end before its
+        // step does (the mean step so far): the uncontrollable one goes first.
+        uint32_t need = (uint32_t)(st_total.n ? st_total.mean() + 0.5 : 0.0);
+        for (int e = 0; e < EVENT_COUNT; ++e)
+            if (!((g_ctrl >> e) & 1) && p_arm_on[e] && p_arm_t[e] + g_dep.unctrl_ms - now <= need) return EV_WAIT;
+        for (int e = 0; e < EVENT_COUNT; ++e) if ((g_ctrl >> e) & 1 && avail(e)) cand[n++] = e;
+        if (n == 0) return armed ? EV_WAIT : -1;
+    } else {
+        for (int e = 0; e < EVENT_COUNT; ++e) if (avail(e)) cand[n++] = e;
+        if (n == 0) return -1;
+    }
     p_rng ^= p_rng << 13; p_rng ^= p_rng >> 17; p_rng ^= p_rng << 5;     // xorshift32
     return cand[p_rng % (uint32_t)n];
 }
@@ -1382,23 +1448,33 @@ static void plant_start() {
 }
 
 static void print_summary();
-static void next_step() {
+static bool next_step() {                          // true if it sent an event (or finished)
     if (p_k == (uint32_t)total_steps()) {
         p_t_run = des_millis() - p_t_run0;
         for (int i = 0; i < 3; ++i) for (int j = 1; j < NN; ++j) send_simple(T_FIN, (uint8_t)j, p_k);
         g_done = true;
         print_summary();
-        return;
+        return true;
     }
     int e = choose_event();
     char nm[16];
-    if (e < 0) { halt("the planner found no event the plant can do: blocking"); return; }
+    uint32_t now = des_millis();
+    if (e == EV_WAIT) { if (!p_wait_since) p_wait_since = now ? now : 1; return false; }
+    if (p_wait_since) { p_wait_ms += now - p_wait_since; p_wait_since = 0; }
+    if (e < 0) { halt("the planner found no event the plant can do: blocking"); return true; }
     ev_name(e, nm);
-    if (((g_ctrl >> e) & 1) && !p_dec[e]) {
+    if ((g_dep.plants_in_nodes || ((g_ctrl >> e) & 1)) && !p_dec[e]) {
         DES_LOG("[!!] the trace fires %s, which the supervisors disable\n", nm);
-        halt("trace not admissible"); return;
+        halt("trace not admissible"); return true;
     }
-    if (!possible(e)) { DES_LOG("[!!] %s is impossible in the plant's state\n", nm); halt("trace not admissible"); return; }
+    if (!possible(e)) { DES_LOG("[!!] %s is impossible in the plant's state\n", nm); halt("trace not admissible"); return true; }
+    if (g_dep.unctrl_ms && !((g_ctrl >> e) & 1) && p_arm_on[e]) {    // its timer ended: how late the plant node was
+        // (with the trace the order is fixed, and an event waits for the ones before it: no lateness)
+        uint32_t late = g_dep.steps ? now - p_arm_t[e] - g_dep.unctrl_ms : 0;
+        ++p_unc_fired; p_late_sum += late; p_late_max = std::max(p_late_max, late);
+        if (late > 2) ++p_unc_late;
+        DES_LOG("[timer] %s after %u ms (%u ms late)\n", nm, (unsigned)(now - p_arm_t[e]), (unsigned)late);
+    }
     for (size_t f = 0; f < g_F.size(); ++f)    if (in_alpha(g_F[f], e))    p_q[f]    = step_of(g_F[f], e, p_q[f]);
     for (size_t f = 0; f < g_Fref.size(); ++f) if (in_alpha(g_Fref[f], e)) p_qref[f] = step_of(g_Fref[f], e, p_qref[f]);
     for (size_t f = 0; f < g_Fpl.size(); ++f)  if (in_alpha(g_Fpl[f], e))  p_qpl[f]  = step_of(g_Fpl[f], e, p_qpl[f]);
@@ -1425,6 +1501,7 @@ static void next_step() {
     if (p_expect == 0) {                           // changed rows and no controller moved
         g_in_step = false;
     }
+    return true;
 }
 
 // Every expected row of step p_k is tested.
@@ -1434,10 +1511,25 @@ static void decided() {
     uint64_t total = des_micros() - p_t0;
     for (int e = 0; e < EVENT_COUNT; ++e) p_dec[e] = 1;
     for (size_t r = 0; r < g_rows.size(); ++r) if (!p_bit[r]) p_dec[g_rows[r].ev] = 0;
+    if (g_dep.unctrl_ms) {                         // the timers: started when this step's event was sent
+        uint32_t sent = (uint32_t)(p_t0 / 1000ULL);
+        for (int e = 0; e < EVENT_COUNT; ++e) {
+            if ((g_ctrl >> e) & 1) continue;
+            bool on = avail(e);                        // an event that just happened and can again starts again
+            if (on && (!p_arm_on[e] || e == p_ev)) { p_arm_on[e] = true; p_arm_t[e] = sent; }
+            else if (!on) p_arm_on[e] = false;
+        }
+    }
     int8_t oracle[EVENT_COUNT];
     bool ok = true;
     for (int e = 0; e < EVENT_COUNT; ++e) {
         oracle[e] = reference(e);
+        if (g_dep.plants_in_nodes) {               // every event: possible in the plant and allowed
+            int8_t want = possible(e) && (!((g_ctrl >> e) & 1) || oracle[e]);
+            ++p_checked;
+            if (want != p_dec[e]) ok = false;
+            continue;
+        }
         if (!((g_ctrl >> e) & 1)) continue;
         if (!g_Fpl.empty() && !possible(e)) continue;   // a decision on what cannot happen is moot
         ++p_checked;
@@ -1685,8 +1777,15 @@ static void print_summary() {
                 " first row at %.1f; zero tests %.1f ms\n",
                 st_total.mean(), st_total.sd(), st_total.lo, st_total.hi, st_first.mean(), st_zt.mean());
     if (p_steps)
-        DES_LOG("  per event   : %.1f ms (the %u events, from the first to the last decision, with the records)\n",
-                (double)p_t_run / p_steps, (unsigned)p_steps);
+        DES_LOG("  per event   : %.1f ms (the %u events, from the first to the last decision, with the records,"
+                " without the time spent waiting for a timer)\n",
+                (double)(p_t_run - p_wait_ms) / p_steps, (unsigned)p_steps);
+    if (g_dep.unctrl_ms)
+        DES_LOG("  timers      : an uncontrollable event %u ms after the step that made it possible; %u fired,"
+                " %u late (mean %.1f, max %u ms); %.1f s waiting, %.1f s in all\n",
+                (unsigned)g_dep.unctrl_ms, (unsigned)p_unc_fired, (unsigned)p_unc_late,
+                p_unc_fired ? (double)p_late_sum / p_unc_fired : 0.0, (unsigned)p_late_max,
+                p_wait_ms / 1000.0, p_t_run / 1000.0);
     DES_LOG("  frames      : %u sent, %u received, %u resent, %u NACKs sent, "
             "%u failed authentication\n", (unsigned)g_tx, (unsigned)g_rx,
             (unsigned)g_resent, (unsigned)g_nacks, (unsigned)g_auth_bad);
@@ -1752,7 +1851,7 @@ static bool plant_loop() {                         // true if it did some work
             all &= p_nodes[j].recorded; ready &= p_nodes[j].ready > p_k;
         }
         if (g_halt) break;
-        if (all && (p_k == (uint32_t)total_steps() || ready)) { next_step(); work = true; }
+        if (all && (p_k == (uint32_t)total_steps() || ready)) work = next_step();
         break;
     }
     }

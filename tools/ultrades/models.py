@@ -2,6 +2,9 @@
 # (lacsed/PHE-SCT, notebook/generator_ultrades.ipynb, cell 4), copied verbatim
 # below this header: the plants, specifications and traces of the small
 # factory, the extended small factory, the FMS and the linear cluster tools.
+# Two changes, marked "docker_des": the cluster tools with 5 and 6 clusters in
+# the registry, and no trace for them in cell 4 (make_header.py has cell 6b
+# draw one).
 from ultrades.automata import state, event, dfa, parallel_composition
 
 # ── Cell 4: Problem definitions ───────────────────────────────────────────────
@@ -354,7 +357,7 @@ def build_cluster_tool(nc):
             '42','28','25','26','47','31','48','45','32','44','33','34','23','24',
             '13','37','14','38','35','36','41','42','47','48','45','44','33','34',
             '23','24','13','14'],
-    }[nc]
+    }.get(nc)   # docker_des: None for 5 and 6 clusters; make_header.py draws one (Cell 6b)
 
     return plants, specs, spec_groups, sim_seq
 
@@ -366,5 +369,7 @@ PROBLEMS = {
     'cluster_tool_2':         lambda: build_cluster_tool(2),
     'cluster_tool_3':         lambda: build_cluster_tool(3),
     'cluster_tool_4':         lambda: build_cluster_tool(4),
+    'cluster_tool_5':         lambda: build_cluster_tool(5),   # docker_des
+    'cluster_tool_6':         lambda: build_cluster_tool(6),   # docker_des
 }
 

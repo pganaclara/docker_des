@@ -28,7 +28,7 @@ scenario=${1:?usage: scripts/run.sh scenarios/<name>.env}
 
 # The scenario, then whatever the caller set on the command line wins.
 vars=(DES_PROBLEM DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_POOL_STEPS DES_RERAND
-      DES_CONSTWORK DES_CHANGED_ROWS DES_LOCAL_EVENTS DES_SIGN_EVERY DES_CORES DES_DUMP DES_IMAGE DES_EMU_MUL_MS DES_EMU_ADD_MS DES_EMU_ROW_MS DES_EMU_ADDJ_MS DES_EMU_ZT_MS DES_EMU_RR_MS DES_PACE_US
+      DES_CONSTWORK DES_CHANGED_ROWS DES_LOCAL_EVENTS DES_SIGN_EVERY DES_PLANTS_IN_NODES DES_UNCTRL_MS DES_CORES DES_DUMP DES_IMAGE DES_EMU_MUL_MS DES_EMU_ADD_MS DES_EMU_ROW_MS DES_EMU_ADDJ_MS DES_EMU_ZT_MS DES_EMU_RR_MS DES_PACE_US
       DES_LOSS_PCT DES_LINGER_MS DES_RUN_TIMEOUT_S DES_CPUS)
 declare -A over=()
 for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && over[$v]=${!v}; done
@@ -80,7 +80,7 @@ docker run --rm --entrypoint cat docker-des:phe /opt/des/bin/BUILD_INFO > "$out/
 if [[ ${DES_AUDIT:-0} == 1 && -s $out/run.bin ]]; then
     envs=()
     for v in DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_POOL_STEPS DES_RERAND DES_CONSTWORK \
-             DES_CHANGED_ROWS DES_LOCAL_EVENTS DES_SIGN_EVERY; do envs+=(-e "$v=${!v:-}"); done
+             DES_CHANGED_ROWS DES_LOCAL_EVENTS DES_SIGN_EVERY DES_PLANTS_IN_NODES DES_UNCTRL_MS; do envs+=(-e "$v=${!v:-}"); done
     for ((k = 1; k <= M; ++k)); do
         seed=$(sed -n 's/.*seed \([0-9a-f]\{64\}\).*/\1/p' "$out/node$k.log" | head -1)
         [[ -n $seed ]] || { echo "node $k printed no seed" > "$out/audit_node$k.txt"; continue; }

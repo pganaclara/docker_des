@@ -143,6 +143,8 @@ static int check(const char* path, int j, const char* seed_hex) {
     dep.changed_rows = env_u32("DES_CHANGED_ROWS", 0) != 0;
     dep.local_events = env_u32("DES_LOCAL_EVENTS", 1) != 0;
     dep.sign_every = env_u32("DES_SIGN_EVERY", 10);
+    dep.plants_in_nodes = env_u32("DES_PLANTS_IN_NODES", 0) != 0;
+    dep.unctrl_ms = env_u32("DES_UNCTRL_MS", 0);
     dep.seed = env_u32("DES_SEED", 1);
     if (const char* m = getenv("DES_NODE_MAP"); m && *m) {
         const char* p = m;

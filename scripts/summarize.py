@@ -114,6 +114,11 @@ def summarize(run):
               f'- step: **{s["mean"]:.1f} ms** (sd {s["sd"]:.1f}, {s["min"]:.1f} .. {s["max"]:.1f}); '
               f'first row at {plant["first_ms"]:.1f}; zero tests {plant["zt_ms"]:.1f}; per event, records included, '
               f'{plant["event_ms"]:.1f} ms',
+              *([f'- plant and controllers in the same container, encrypted; timers: an uncontrollable event '
+                 f'{plant["unctrl_ms"]} ms after the step that made it possible; {plant["unctrl_fired"]} fired, '
+                 f'{plant["unctrl_late"]} late (mean {plant["late_mean_ms"]:.1f}, max {plant["late_max_ms"]} ms); '
+                 f'{plant["wait_ms"] / 1000:.1f} s waiting, {plant["run_ms"] / 1000:.1f} s in all']
+                if plant.get('unctrl_ms') else []),
               f'- frames dropped: {"%d %%" % plant["loss_pct"] if plant.get("loss_pct") else "none"}',
               f'- boot of the supervisor nodes (initial state and stock): {boot.get("here_s", 0):.2f} s', '']
         L += ['| node | holds | cells | rows | deficit | Enc(0) per step | step: move / row (ms) | stock: boot / between events / in a step | frames sent | resent | exit |',
