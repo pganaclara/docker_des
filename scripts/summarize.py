@@ -13,7 +13,7 @@ no node halted, the plant ran every step and every decision matched its oracle,
 every supervisor node sent a record at every step and signed it where due
 (the plant checked the records and the signatures), and,
 after a run with DES_AUDIT=1, des_audit found no deviation of any node
-(audit_nodeK.txt). Exit status 0 when all of it holds, 1 otherwise.
+(audit_nodeK.txt), or, with EXPECT_DEVIATION, one of every node. Exit status 0 when all of it holds, 1 otherwise.
 """
 import json
 import os
@@ -66,7 +66,7 @@ def summarize(run):
         problems.append(f'configuration fingerprints differ: {sorted(cfgs)}')
     boot = {}
     if plant:
-        if plant['decisions'] != 'PASS':
+        if plant['decisions'] != 'PASS' and not sc.get('EXPECT_DEVIATION'):   # a node that deviates changes a decision
             problems.append(f'{plant["failed"]} of {plant["checked"]} steps had a decision that differs from the oracle')
         want = int(sc.get('DES_STEPS', '0') or 0)
         if want and plant['steps'] != want:
@@ -85,6 +85,8 @@ def summarize(run):
     for k in sups:
         p = os.path.join(run, f'audit_node{k}.txt')
         if not os.path.exists(p):
+            if sc.get('DES_AUDIT') == '1':
+                problems.append(f'node {k} was not audited')
             continue
         m = re.search(r'\[audit-result\] node \d+: steps (\d+) .*?checked entirely (\d+), records signed and matching (\d+), '
                       r'deviations (\d+), gaps (\d+)', open(p, encoding='utf-8', errors='replace').read())
@@ -93,8 +95,12 @@ def summarize(run):
             problems.append(f'the audit of node {k} gave no verdict')
             continue
         audit[k] = dict(zip(('steps', 'entire', 'records', 'deviations', 'gaps'), map(int, m.groups())))
+        if audit[k]['gaps']:
+            problems.append(f'the transcript lacks {audit[k]["gaps"]} message(s) of node {k}: not audited entirely')
         if audit[k]['deviations'] and not sc.get('EXPECT_DEVIATION'):
             problems.append(f'the audit found {audit[k]["deviations"]} deviation(s) of node {k}')
+    if sc.get('EXPECT_DEVIATION') and any(not a or not a['deviations'] for a in (audit or {0: None}).values()):
+        problems.append('a node built to deviate was not found out by the audit')
     summary = {'run': os.path.basename(os.path.normpath(run)), 'scenario': sc, 'ok': not problems,
                'problems': problems, 'plant': plant, 'supervisors': sups, 'audit': audit, 'boot': boot}
     with open(os.path.join(run, 'summary.json'), 'w') as f:

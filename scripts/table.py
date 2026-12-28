@@ -49,7 +49,7 @@ def main(d):
             'scenario': scen, 'runs': len(rs), 'ok': all(r['ok'] for r in rs),
             'problem': p['data'].replace('supervisor_data_', '').replace('.h', ''), 'family': p['family'],
             'sup_nodes': p['nodes'] - 1, 'factors': p['factors'], 'states': p['states'], 'rows': p['rows'],
-            'steps': p['steps'], 'planner': p['planner'], 'emulated': p['emu_mul_ms'] > 0,
+            'steps': p['steps'], 'planner': p['planner'],
             'cores': p.get('cores', 1), 'rerand': p['rerand'], 'constwork': p['constwork'], 'changed_rows': p['changed_rows'],
             'local_events': p['local_events'], 'loss_pct': p.get('loss_pct', 0),
             'step_ms': statistics.mean(means), 'step_ci': ci(means),

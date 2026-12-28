@@ -35,7 +35,7 @@ ARG DES_CHEAT=""
 ARG DES_NO_FRESH=""
 
 # Per header: the node (des_node_*) and the auditor (des_audit_*); with the
-# localized controllers (engine/supervisor_loc_*.h, tools/localize.py) when the
+# localized controllers (engine/supervisor_loc_*.h, tools/ultrades/localize.py) when the
 # problem has them.
 RUN set -eu; mkdir -p /out; pids=""; \
     for h in engine/supervisor_data_*.h; do \

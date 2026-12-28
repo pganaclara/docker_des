@@ -75,6 +75,7 @@ def main():
     n, G, mul, on_curve = curve(a.curve)
     size = a.curve // 8
     os.makedirs(a.dir, exist_ok=True)
+    os.chmod(a.dir, 0o700)               # the files are readable (see below): the directory is not
     pubs = [f'# identity keys of des_split, NIST P-{a.curve}: node 0 is the plant']
     for i in range(a.nodes):
         d = secrets.randbelow(n - 1) + 1

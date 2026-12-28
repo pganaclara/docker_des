@@ -1,10 +1,10 @@
 # Revisão de literatura: supervisores SED distribuídos em containers
 
-Este documento reúne a literatura que sustenta o `docker_des`: rodar os
-supervisores do FMS (Sistema Flexível de Manufatura), um por container Docker,
-conversando por UDP, com o mesmo motor criptográfico das placas ESP32 do
-[`esp32_crypto`](https://github.com/pganaclara/esp32_crypto). Ele está
-organizado para responder três perguntas:
+Este documento reúne a literatura que sustenta o `docker_des`: supervisores da
+Teoria de Controle Supervisório com o estado cifrado, um container por nó,
+conversando por UDP, com o protocolo do
+[PHE-SCT](https://github.com/lacsed/PHE-SCT) levado de duas placas a N nós. Ele
+está organizado para responder três perguntas:
 
 1. **Como isso costuma ser feito?** (§1–§6)
 2. **Onde está a lacuna que este trabalho ocupa?** (§7)
@@ -13,22 +13,17 @@ organizado para responder três perguntas:
 
 As referências numeradas `[n]` estão no fim.
 
-> **O resultado deste trabalho, em uma frase.** Com o custo de decifração do
-> ESP32-S3 emulado (69 ms), distribuir os 7 supervisores modulares locais do
-> FMS em 7 containers reduz o tempo por passo de 303,1 ± 1,3 ms para
-> 90,1 ± 1,0 ms (3,37×; IC 95 %, n = 5). A aceleração é limitada pelo
-> supervisor mais carregado, e cada configuração de 1 a 7 containers repete
-> exatamente o resultado lógico das placas. Detalhes em
-> [`arquitetura.md`](arquitetura.md) §6; como isso se situa na literatura,
-> §8–§9 abaixo.
+> **Os resultados** estão em [`resultados.md`](resultados.md) e o protocolo em
+> [`arquitetura.md`](arquitetura.md); como eles se situam na literatura, §8–§9
+> abaixo.
 
 > **Como as referências foram conferidas.** Busca feita em setembro de 2026.
 > No ambiente em que este texto foi escrito, as páginas das editoras (IEEE,
 > ACM, Elsevier, Springer) e as bases (arXiv, Crossref, Semantic Scholar)
 > estavam bloqueadas. Por isso autores, veículo, ano, páginas e DOI foram
 > conferidos cruzando resultados de mecanismos de busca, e não na página da
-> editora. Tudo o que não fechou está marcado com ⚠. **Antes de submeter um
-> artigo, confira cada DOI na fonte.** As referências [14]–[16], [26], [28],
+> editora. Tudo o que não fechou está marcado com ⚠. **Confira cada DOI
+> na fonte.** As referências [14]–[16], [26], [28],
 > [29] e [33]–[36] já estavam verificadas em
 > `esp32_crypto/docs/code-explained.md` e foram reaproveitadas de lá.
 
@@ -100,18 +95,12 @@ isolamento por namespaces não interpõe um hipervisor.
 
 - A escolha "um controlador = um container" é a prática estabelecida
   [1], [2], [9], [10]. Aqui ela vira "um **supervisor** = um container".
-- A métrica que essa literatura cobra é **tempo**: latência, *jitter* e
-  perdas de prazo. Os tempos da varredura (de 303,1 ms por passo com 1
-  container a 90,1 ms com 7) são tempos com a decifração emulada a 69 ms, num
-  kernel genérico. Eles se repetem bem: o coeficiente de variação entre
-  execuções fica abaixo de 1 %, e duas máquinas diferentes discordam em só
-  1,2–3,3 %. Os percentis também foram medidos (arquitetura §6.5): o
-  *jitter* da decisão 2PC fica em p99 − p50 ≤ 3,1 ms, e o pior intervalo entre
-  passos da célula cai de 498 ms para 84 ms de 1 para 7 containers. Mas não
-  são tempos de ESP32 nem de CLP. Para afirmar algo de tempo real seria
-  preciso PREEMPT_RT e CPU isolada [6], [9], [11]. O que o `docker_des` prova sem ressalvas é outra coisa:
-  **equivalência lógica e criptográfica** com o hardware (ver
-  [`arquitetura.md`](arquitetura.md) §5), e a **forma** da curva de escala.
+- A métrica que essa literatura cobra é **tempo**: latência, *jitter* e perdas
+  de prazo. Aqui se medem o tempo por passo e por evento e, com os
+  temporizadores, quantos eventos não controláveis atrasam
+  ([`resultados.md`](resultados.md)). São tempos de containers que dividem um
+  hospedeiro com kernel genérico, não de placas nem de CLP. Para afirmar algo de
+  tempo real seria preciso PREEMPT_RT e CPU isolada [6], [9], [11].
 
 ---
 
@@ -128,10 +117,11 @@ referência é Cassandras e Lafortune [26].
 
 **Localização de supervisores.** Cai e Wonham [18] propõem a abordagem
 "de cima para baixo": sintetiza-se o supervisor global e ele é *localizado*
-em controladores locais, um por agente, que se comunicam. O motor do
-`esp32_crypto` segue o mesmo espírito: parte dos supervisores modulares
-sintetizados e deriva a partição, o roteamento de eventos e quem precisa
-conversar com quem a partir do cabeçalho gerado.
+em controladores locais, um por agente. É o que este repositório usa: o UltraDES
+localiza cada supervisor modular local por componente da planta, e cada
+controlador roda no container do seu componente. Como o estado cifrado só pode
+ser movido, os controladores são depois filtrados até todo evento ser injetivo
+([`arquitetura.md`](arquitetura.md) §2).
 
 **Atraso e perda na comunicação.** Esse é o problema que aparece quando os
 supervisores saem de um CLP e vão para uma rede:
@@ -154,31 +144,20 @@ supervisores saem de um CLP e vão para uma rede:
 mais próximo do seu: distribuem um supervisor sintetizado (matrizes de
 dependência + localização), implementam em controladores reais com atraso de
 comunicação e usam **algoritmos de exclusão mútua** para tornar o supervisor
-distribuído robusto a atraso, validando em *hardware-in-the-loop*. O protocolo
-do `esp32_crypto` resolve o mesmo problema com a ferramenta equivalente de
-sistemas distribuídos: *lock* no participante entre o voto e o COMMIT, mais
-*wound-wait* [35] entre iniciadores. Vale citar os dois lado a lado.
+distribuído robusto a atraso, validando em *hardware-in-the-loop*. Aqui o
+problema não aparece da mesma forma: o node0 é o único que dispara eventos e só
+dispara o seguinte quando todos os nós responderam ao anterior.
 
 **O que isso significa para este trabalho.**
 
-- O protocolo não verifica as condições formais de [20], [21], [23]: ele
-  **detecta em tempo de execução** quando não pode mais garantir consistência
-  e para (SAFE HALT). Formular isso como "garante segurança, não vivacidade,
-  sob perda arbitrária" é honesto e defensável.
-- Os experimentos de perda feitos durante o desenvolvimento (5 % de perda:
-  execução completa sem divergência; 30 %: SAFE HALT) são a contraparte
-  empírica dessa literatura. Esses cenários foram depois retirados do
-  repositório; ver [`arquitetura.md`](arquitetura.md) §7.5–§7.6 e o
-  [commit `b7f013b`](https://github.com/pganaclara/docker_des/tree/b7f013bcc9bb1502148459f825c7523ec3ce0775).
-- A varredura de 1 a 7 containers (§6 da arquitetura) complementa a
-  localização [18] e a implementação distribuída [22] com uma medida
-  empírica: quanto se ganha, em tempo, distribuindo mais. Distribuir divide o trabalho criptográfico
-  (798 decifrações em todas as configurações, repartidas entre os nós), mas
-  cada nó a mais é mais um participante a sincronizar nos eventos
-  compartilhados. O custo de coordenação medido fica entre 25 e 33 ms por
-  passo com 2 a 7 nós, sem tendência clara com o número de nós. A aceleração é limitada pela parte que não se
-  divide, como prevê a Lei de Amdahl [43]: aqui, o supervisor mais carregado
-  (S5, com 41 das 190 decifrações do ciclo 1).
+- Os eventos são totalmente ordenados pelo node0, e o seguinte espera as linhas e
+  os registros de todos. Por isso atraso e perda alongam o passo, mas não mudam a
+  ordem que cada controlador vê, e as condições de [19]–[21], [23] não são
+  necessárias. O preço é não haver concorrência entre eventos.
+- Um quadro perdido é pedido de novo. Com 5 % e 10 % de perda todas as decisões
+  saíram certas, com passos mais longos ([`resultados.md`](resultados.md)).
+- Distribuir divide o trabalho criptográfico entre os nós; o passo fica limitado
+  pelo nó com mais linhas, como prevê a Lei de Amdahl [43].
 
 ---
 
@@ -193,11 +172,10 @@ brasileira direta, de UFSC, para o mesmo tipo de problema. Hoje o ciclo
 completo (modelagem → síntese → simulação → geração de código para CLP) é
 coberto por ferramentas como o Eclipse ESCET [25].
 
-**Para este trabalho:** o `esp32_crypto` e o `docker_des` pulam o CLP e
-executam o supervisor como dados (vetores de habilitação e transição gerados
-pelo notebook UltraDES) num motor genérico. Isso evita gerar código por
-planta, e é o que permite o **mesmo binário** servir para qualquer problema. É
-uma diferença de abordagem em relação a [17], [24], [25] que vale explicitar.
+**Para este trabalho:** o `docker_des` pula o CLP e executa o supervisor como
+dados (tabelas geradas pelo UltraDES) num motor genérico, compilado uma vez por
+problema. É uma diferença de abordagem em relação a [17], [24], [25] que vale
+explicitar.
 
 ---
 
@@ -209,16 +187,14 @@ dispositivo de controle só enxergue parâmetros e sinais embaralhados. Schulze
 Darup et al. [28] e o levantamento de Schlüter, Binfet e Schulze Darup [29]
 organizam a área em gerações: cifras parcialmente homomórficas (Paillier,
 ElGamal) e depois cifras em reticulados (BFV, CKKS). Quase toda essa
-literatura trata de **controle contínuo linear**. O `esp32_crypto` aplica
-ElGamal aditivo em curva elíptica a **supervisores de eventos discretos**, em
-que a decisão é booleana e basta um teste de zero, sem logaritmo discreto
-(detalhes em `esp32_crypto/docs/code-explained.md` §2).
+literatura trata de **controle contínuo linear**. O PHE-SCT, e aqui o
+`docker_des`, aplicam ElGamal aditivo em curva elíptica a **supervisores de
+eventos discretos**, em que a decisão é booleana e basta um teste de zero, sem
+logaritmo discreto.
 
-**Para este trabalho:** a propriedade de que "nenhum texto cifrado sai do
-nó, cada nó tem sua própria chave" é o que torna a distribuição em containers
-natural. Não há chave homomórfica compartilhada para distribuir entre os
-containers, só a chave de autenticação dos quadros (HMAC), entregue como
-*Docker secret*.
+**Para este trabalho:** a chave das células de cada nó é dividida entre ele e a
+planta, então nenhum nó decifra sozinho, e o estado nunca é decifrado: só a
+soma que diz se um evento é permitido.
 
 ---
 
@@ -231,12 +207,10 @@ perda e reordenamento em interfaces, e é o que se usa para emular um enlace
 Wi-Fi ou WAN sobre uma rede virtual.
 
 **Para este trabalho:** a `compose.yaml` é uma bancada no mesmo espírito, com
-até 7 containers numa *bridge*. Multicast funciona entre containers na mesma
+até 17 containers numa *bridge*. Multicast funciona entre containers na mesma
 *bridge*, mas não em redes *overlay* (Swarm/Kubernetes), onde o VXLAN não
 replica multicast ([moby/libnetwork#552](https://github.com/moby/libnetwork/issues/552)).
-Um transporte UDP *unicast* e cenários com `netem` foram testados durante o
-desenvolvimento e depois retirados para manter o repositório enxuto; código e
-resultados estão no [commit `b7f013b`](https://github.com/pganaclara/docker_des/tree/b7f013bcc9bb1502148459f825c7523ec3ce0775). Kernels antigos do WSL 2 não
+A perda de quadros é feita pelo próprio nó (`DES_LOSS_PCT`), sem `netem`. Kernels antigos do WSL 2 não
 trazem `sch_netem` ([microsoft/WSL#6065](https://github.com/microsoft/WSL/issues/6065)),
 e um kernel WSL 2 atual (setembro de 2026) o traz como módulo.
 
@@ -248,15 +222,8 @@ Boettiger [13] argumenta que a imagem Docker é o artefato que torna um
 experimento computacional reexecutável por terceiros, porque fixa o sistema,
 as bibliotecas e as versões. Aqui isso se traduz em: base Ubuntu 26.04 LTS,
 mbedTLS 3.6.5 (mesmo ramo LTS 3.6 que o ESP-IDF 5.5 usa nas placas [41]),
-`BUILD_INFO` gravado dentro da imagem e cenários como arquivos versionados com
-valores esperados (`EXPECT_*`).
-
-Na prática, isso se confirmou. A varredura de 1 a 7 containers rodou na nuvem
-(uma vez) e no WSL 2 da autora (5 vezes). Nas 35 execuções do WSL, cada
-configuração repetiu exatamente os mesmos invariantes (impressão digital,
-decifrações por nó, passos), iguais aos da nuvem. Os tempos variaram menos de
-1 % entre repetições e 1,2–3,3 % entre as duas máquinas
-([`arquitetura.md`](arquitetura.md) §6).
+`BUILD_INFO` gravado dentro da imagem, os hashes dos arquivos copiados conferidos
+na compilação (`engine/SHA256SUMS`) e cenários como arquivos versionados.
 
 ---
 
@@ -270,8 +237,8 @@ Cruzando as linhas acima:
 | Schouten et al. [22] | **sim** | **sim** | não (CLP / HIL) | não |
 | TCS em rede [19]–[21], [23] | **sim** | **sim** (teoria) | não | não |
 | controle criptografado [27]–[29] | não (controle contínuo) | sim | às vezes | **sim** |
-| `esp32_crypto` | **sim** | **sim** (2 ESP32) | não | **sim** |
-| **`docker_des`** | **sim** | **sim** (1 a 7 nós) | **sim** | **sim** |
+| PHE-SCT | **sim** (monolítico) | entre duas placas | não | **sim** |
+| **`docker_des`** | **sim** | **sim** (1 a 16 nós) | **sim** | **sim** |
 
 Não encontrei trabalho que feche as quatro colunas. A busca foi ampla, mas não
 exaustiva: vale repetir no Scopus/IEEE Xplore com termos como
@@ -281,25 +248,14 @@ exaustiva: vale repetir no Scopus/IEEE Xplore com termos como
 
 ## 8. Onde cada afirmação do trabalho se apoia
 
-Evidências da varredura atual (§6 da arquitetura, 35 execuções) ou, quando
-indicado, de experimentos anteriores (§7 da arquitetura, [commit `b7f013b`](https://github.com/pganaclara/docker_des/tree/b7f013bcc9bb1502148459f825c7523ec3ce0775)).
-
 | afirmação | evidência | literatura |
 |---|---|---|
-| Um supervisor por container é uma forma legítima de implantar controle | `compose.yaml`, cenário `fms-7` (5/5 PASS) | [1], [2], [5], [9] |
-| O container executa **o mesmo sistema** que as placas | motor byte a byte idêntico (`engine/SHA256SUMS`); `fms-2` reproduz a impressão digital `edbd7971` e as decifrações 405 + 393 das placas nas 5 repetições | [13] (reprodutibilidade) |
-| Distribuir não aumenta o trabalho criptográfico | 798 decifrações (190 no ciclo 1) com 1, 2, 3, 4, 5, 6 e 7 containers, em todas as 35 execuções | — (resultado próprio) |
-| **Com o custo de decifração do ESP32, distribuir acelera** | 303,1 ± 1,3 → 90,1 ± 1,0 ms/passo de 1 para 7 containers (3,37×; IC 95 %, n = 5); curva estatisticamente distinguível | [18], [22] (distribuir); [43] (limite da aceleração) |
-| **A aceleração é limitada pelo supervisor mais carregado** | o tempo medido acompanha o limite "decifrações do nó mais carregado × 69 ms ÷ 44", 25–33 ms acima dele | [43] |
-| Sem a emulação, distribuir atrasa | experimento anterior: 2,4 → 4,7 ms/passo de 1 para 7 nós na velocidade de um PC | [43]; [9]–[11] (custo de rede em containers) |
-| Distribuir reduz o pior caso e o *jitter* é pequeno | varredura com percentis (n = 5): 2PC p99 − p50 ≤ 3,1 ms; intervalo máximo da célula 498 → 84 ms de 1 para 7 containers (5,9×, contra 3,9× na média) | [9]–[11] (latência e *jitter* de vPLC) |
-| O container não custa desempenho mensurável | ponte × host × nativo com os mesmos binários: 14/14 IC 95 % contêm zero; sobrecarga < 1,6 % por passo (ciclos 2–5), < 2,1 % (ciclo 1); RTT e espera pelos pares iguais | [3], [12] |
-| A decomposição modular local é a partição natural | roteamento derivado do cabeçalho; eventos locais não geram tráfego | [16], [18] |
-| O protocolo preserva segurança sob perda | 40 execuções com perda de 1–30 % (2 nós) e 1–10 % (7 nós), emulação ligada, n = 5: nenhuma divergência entre nós, oráculo PASS; perda pesada vira SAFE HALT (2 nós, 30 %) ou passos pulados antes do commit (7 nós, 10 %) (arquitetura §6.7) | [20], [21], [23], [33] |
-| Concorrência entre iniciadores é tratada | *lock* + *wound-wait* | [22] (mutex), [35] |
-| A distribuição preserva o comportamento do supervisor monolítico | experimento anterior: `extended_small_factory`, verificação cruzada com o monolítico PASS | [16], [26] |
-| UDP basta como transporte | confiabilidade fim a fim no protocolo; multicast nas 35 execuções (e unicast no experimento anterior) | [33], [36] |
-| Cifrar supervisores é viável fora do microcontrolador | autoteste EC-ElGamal + oráculo PASS em todos os nós, com mbedTLS real | [27]–[29] |
+| Um controlador por container é uma forma legítima de implantar controle | `compose.yaml`, cenários `*-loc-pl-*` | [1], [2], [5], [9] |
+| A distribuição preserva o comportamento do monolítico | verificação no UltraDES e em `tools/check/check.py`; todas as decisões iguais às do supervisor em claro | [14], [16], [18] |
+| Distribuir acelera, até o limite do nó mais carregado | tabelas `base` e `scale` de [`resultados.md`](resultados.md) | [18], [22]; [43] |
+| Perda de quadros não muda as decisões | tabela `loss` | [20], [21], [33] |
+| UDP basta como transporte | confiabilidade fim a fim no protocolo; multicast | [33], [36] |
+| Cifrar supervisores distribuídos é viável | todas as execuções, com P-256 | [27]–[29] |
 
 ---
 
@@ -307,13 +263,12 @@ indicado, de experimentos anteriores (§7 da arquitetura, [commit `b7f013b`](htt
 
 | pergunta | linha que a faz | situação | como medir com este repositório |
 |---|---|---|---|
-| Escalabilidade no número de nós | TCS distribuída [18], [22] | **feito**: 1 a 7 containers, 5 repetições (arquitetura §6) | `REPEAT=5 scripts/run-all.sh` |
-| Latência e *jitter* por passo | vPLC [9]–[11] | **feito**: p50–p99 de decisão e aplicação por classe e intervalo da célula (varredura 1–7, n = 5; arquitetura §6.5); sem PREEMPT_RT | `REPEAT=5 scripts/run-all.sh` (`latencia.md`, `latencia.csv`) |
-| Efeito da partição | localização [18] | **parcial**: blocos × S5 isolado, 2 a 6 containers, 5 repetições (arquitetura §6.4) | `scripts/run-all.sh s5`; outras partições com `DES_SUP_NODE_MAP` |
-| Robustez a perda | TCS em rede [20], [21] | **feito**: 2 nós com 1–30 % e 7 nós com 1–10 %, emulação ligada, n = 5; 40/40 sem divergência (arquitetura §6.7) | `REPEAT=5 scripts/run-all.sh perda` (`perda.md`) |
-| Robustez a atraso | [19], [22] | feito antes com `netem`, retirado | ver [commit `b7f013b`](https://github.com/pganaclara/docker_des/tree/b7f013bcc9bb1502148459f825c7523ec3ce0775) |
-| Equivalência com o monolítico | TCS [16] | feito antes (`extended_small_factory`), retirado; o FMS não tem monolítico | ver [commit `b7f013b`](https://github.com/pganaclara/docker_des/tree/b7f013bcc9bb1502148459f825c7523ec3ce0775) |
-| Sobrecarga do container | [3], [12] | **feito**: mesmos binários na *bridge*, na rede do host e como processos nativos, N = 1, 2, 4, 7, n = 5; nenhuma diferença significativa, sobrecarga < 1,6 % (ciclos 2–5) com 95 % de confiança (arquitetura §6.6) | `REPEAT=5 scripts/run-all.sh sobrecarga` (`sobrecarga.md`) |
+| Escalabilidade no número de nós | TCS distribuída [18], [22] | feito: 1 a 16 nós | `scripts/run-all.sh scale` |
+| Prazos | vPLC [9]–[11] | parcial: eventos não controláveis atrasados; sem PREEMPT_RT | `scripts/run-all.sh plants` |
+| Robustez a perda | TCS em rede [20], [21] | feito: 5 % e 10 % | `scripts/run-all.sh loss` |
+| Equivalência com o monolítico | TCS [16] | feito: ct2 a ct5 e FMS | `python3 tools/check/check.py` |
+| Robustez a atraso | [19], [22] | não feito | — |
+| Sobrecarga do container | [3], [12] | não feito com este motor | — |
 
 ---
 

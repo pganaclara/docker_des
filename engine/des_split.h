@@ -1,5 +1,5 @@
 // =============================================================================
-// des_split.h — the plant and the supervisors on N nodes (protocol 10)
+// des_split.h — the plant and the supervisors on N nodes (protocol 11)
 // =============================================================================
 //
 // One node is the PLANT: it observes the events, fires a controllable event
@@ -61,10 +61,13 @@
 //
 // The nodes are assumed to follow the protocol and to learn what they can from
 // what they see (honest-but-curious). Each supervisor node is accountable: it
-// commits at boot to its tables and to a seed from which it draws all its
-// randomness, and signs after every step a chain of SHA-256 over the event as
-// it came and the rows it sent, which the plant checks; an auditor given the
-// seed redoes every step from the plant's transcript (src/des_audit.cpp).
+// commits at boot to its tables and to a seed, from which come its key share,
+// its ephemeral key, its initial cells and the first key of its encryptions of
+// zero, into which fresh randomness goes at every step (cr_fresh); it chains
+// after every step a SHA-256 over the event as it came, the rows it sent and
+// the public part of that randomness, which the plant checks, and signs the
+// chain every sign_every steps. An auditor given the seed redoes every step
+// from the plant's transcript, with its own key (src/des_audit.cpp).
 //
 // The plant node also runs the reference supervisors in clear, as an oracle
 // that checks every decision; a deployment would omit it.
@@ -196,20 +199,14 @@ static const char* des_id_pub(int node);
 static const char* des_auditor_pub();
 
 // Set while the node computes a step (from the event to the decisions), and
-// clear between events; a platform may time or emulate the step's operations.
-static volatile bool g_in_step = false;
-// Set by a thread while it does work that the boards do between events and
-// that the platform should also time or emulate: signing and checking a step's record.
-static thread_local bool t_emu = false;
+// clear between events; a platform may count the step's operations apart.
+static std::atomic<bool> g_in_step{false};
+// Set by a thread while it signs or checks a step's record: work of the step
+// that is done after its decisions, counted with the step's operations.
+static thread_local bool t_record = false;
 // Percentage of the received frames dropped on purpose, to test the resends
 // (the platform sets it; 0 in a deployment).
 static int g_loss_pct = 0;
-// The platform may charge each operation of a step what it costs on a board
-// (des_container_main.cpp emulates the ESP32-S3): t0 is when the operation
-// began; the scalar multiplications are charged apart. Unset: nothing.
-enum { EMU_ROW = 1, EMU_ZT, EMU_MERGE, EMU_RR };
-static void (*g_emu)(int what, int n, uint64_t t0) = nullptr;
-#define EMU(w, n, t0) do { if (g_emu && g_in_step) g_emu((w), (n), (t0)); } while (0)
 
 // =============================================================================
 // 1. Cells and the crypto they need
@@ -291,10 +288,6 @@ static int pt_add(mbedtls_ecp_point* R, mbedtls_ecp_point* A, mbedtls_ecp_point*
     if (mbedtls_ecp_is_zero(A)) return mbedtls_ecp_copy(R, B);
     if (mbedtls_ecp_is_zero(B)) return mbedtls_ecp_copy(R, A);
     return mbedtls_ecp_muladd(&g_grp, R, &g_one, A, &g_one, B);
-}
-static int pt_neg(mbedtls_ecp_point* P) {                  // P = -P: (x, p - y)
-    if (mbedtls_ecp_is_zero(P)) return 0;
-    return mbedtls_mpi_sub_mpi(&P->Y, &g_grp.P, &P->Y);
 }
 // (U, V) = (sG, sY), the encryption of zero with the random number s. Both
 // are fixed-base multiplications: Y has its own precomputed table (g_grpY).
@@ -628,37 +621,14 @@ CR_FN int cr_enc_det(int m, const uint8_t seed[32], const char* tag, uint32_t a,
     mbedtls_ecp_point_free(&U); mbedtls_ecp_point_free(&V); mbedtls_ecp_point_free(&W);
     return ret;
 }
-// out = s·cell, both points, with s derived from the seed: the cell's message
-// times s, a uniform nonzero scalar the receiver does not know.
-CR_FN int cr_blind_det(const uint8_t cell[CELL_RAW], const uint8_t seed[32], const char* tag,
-                       uint32_t a, uint32_t b, uint8_t out[CELL_RAW]) {
-    mbedtls_mpi s; mbedtls_mpi_init(&s);
-    mbedtls_ecp_point P, R; mbedtls_ecp_point_init(&P); mbedtls_ecp_point_init(&R);
-    int ret = det_scalar(seed, tag, a, b, &s);
-    for (int h = 0; h < 2 && ret == 0; ++h) {
-        ret = pt_from_raw(cell + h * PT_RAW, &P);
-        if (ret == 0) ret = mbedtls_ecp_is_zero(&P) ? mbedtls_ecp_set_zero(&R)
-                          : mbedtls_ecp_mul(&g_grp, &R, &s, &P, mbedtls_ctr_drbg_random, &g_drbg);
-        if (ret == 0) ret = pt_to_raw(&R, out + h * PT_RAW);
-    }
-    mbedtls_mpi_free(&s);
-    mbedtls_ecp_point_free(&P); mbedtls_ecp_point_free(&R);
-    return ret;
-}
-CR_FN uint32_t cr_det_u32(const uint8_t seed[32], const char* tag, uint32_t a, uint32_t b) {
-    uint8_t h[32];
-    det_bytes(seed, tag, a, b, 1, h);
-    uint32_t v; memcpy(&v, h, 4);
-    return v;
-}
 CR_FN void cr_sha256(const uint8_t* m, size_t n, uint8_t out[32]) {
     mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), m, n, out);
 }
 CR_FN void cr_random_bytes(uint8_t* out, size_t n) {
     mbedtls_ctr_drbg_random(&g_drbg, out, n);
 }
-// out = the sum of cnt cells, or out = a - b (sub).
-static int cell_combine(const uint8_t* const* cells, int cnt, bool sub, uint8_t out[CELL_RAW]) {
+// out = the sum of cnt cells.
+CR_FN int cr_sum(const uint8_t* const* cells, int cnt, uint8_t out[CELL_RAW]) {
     mbedtls_ecp_point S[2], P, T;
     mbedtls_ecp_point_init(&S[0]); mbedtls_ecp_point_init(&S[1]);
     mbedtls_ecp_point_init(&P); mbedtls_ecp_point_init(&T);
@@ -667,7 +637,6 @@ static int cell_combine(const uint8_t* const* cells, int cnt, bool sub, uint8_t 
     for (int i = 0; i < cnt && ret == 0; ++i) {
         for (int h = 0; h < 2 && ret == 0; ++h) {
             ret = pt_from_raw(cells[i] + h * PT_RAW, &P);
-            if (ret == 0 && sub && i > 0) ret = pt_neg(&P);
             if (ret == 0) ret = pt_add(&T, &S[h], &P);
             if (ret == 0) swap_pt(&S[h], &T);
         }
@@ -698,35 +667,9 @@ static int pts_sum(const uint8_t* const* ptrs, int cnt, size_t off, uint8_t out[
     mbedtls_ecp_point_free(&S); mbedtls_ecp_point_free(&P); mbedtls_ecp_point_free(&T);
     return ret;
 }
-CR_FN int cr_sum(const uint8_t* const* cells, int cnt, uint8_t out[CELL_RAW]) {
-    return cell_combine(cells, cnt, false, out);
-}
 CR_FN int cr_add_into(uint8_t acc[CELL_RAW], const uint8_t cell[CELL_RAW]) {   // acc ⊞= cell
     const uint8_t* two[2] = {acc, cell};
-    return cell_combine(two, 2, false, acc);
-}
-CR_FN int cr_sub(const uint8_t a[CELL_RAW], const uint8_t b[CELL_RAW], uint8_t out[CELL_RAW]) {
-    const uint8_t* two[2] = {a, b};
-    return cell_combine(two, 2, true, out);
-}
-// out = cell ⊞ z, z a fresh encryption of zero, or out = z when cell is null;
-// the same work either way.
-CR_FN int cr_rerandomize(const uint8_t* cell, const uint8_t z[CELL_RAW], uint8_t out[CELL_RAW]) {
-    mbedtls_ecp_point Z, C, T;
-    mbedtls_ecp_point_init(&Z); mbedtls_ecp_point_init(&C); mbedtls_ecp_point_init(&T);
-    // An empty cell takes the dummy (G, G) through the same reading and
-    // addition, and the result is thrown away: the time does not show which
-    // cells were empty, which would hint at the event.
-    const uint8_t* in = cell ? cell : g_dummy;
-    int ret = 0;
-    for (int h = 0; h < 2 && ret == 0; ++h) {
-        ret = pt_from_raw(z + h * PT_RAW, &Z);
-        if (ret == 0) ret = pt_from_raw(in + h * PT_RAW, &C);
-        if (ret == 0) ret = pt_add(&T, &C, &Z);
-        if (ret == 0) ret = pt_to_raw(cell ? &T : &Z, out + h * PT_RAW);
-    }
-    mbedtls_ecp_point_free(&Z); mbedtls_ecp_point_free(&C); mbedtls_ecp_point_free(&T);
-    return ret;
+    return cr_sum(two, 2, acc);
 }
 // D = -k_me U, this node's part of the decryption of a cell whose U is given.
 CR_FN int cr_partial(const uint8_t U_raw[PT_RAW], uint8_t D[PT_RAW]) {
@@ -1379,7 +1322,7 @@ static std::atomic<uint32_t> p_rows_tested{0};
 // With DES_CORES = 2 every unit has two cores (two threads on its queue).
 struct Job { int row; };                     // a row to test; -1: the node's SIGN of this step
 struct UnitQ { std::mutex m; std::condition_variable cv; std::deque<Job> q; };
-static UnitQ* p_queues[DES_MAX_NODES];
+static UnitQ* const p_queues = new UnitQ[DES_MAX_NODES];   // never destroyed: the units wait on them until the exit
 static int    g_cores = 1;
 struct Unit {
     int j = 0;
@@ -1389,9 +1332,9 @@ struct Unit {
     mbedtls_ecp_point idpub;
 };
 static void unit_push(int j, Job jb) {
-    UnitQ* q = p_queues[j];
-    { std::lock_guard<std::mutex> lk(q->m); q->q.push_back(jb); }
-    q->cv.notify_one();
+    UnitQ& q = p_queues[j];
+    { std::lock_guard<std::mutex> lk(q.m); q.q.push_back(jb); }
+    q.cv.notify_one();
 }
 static uint32_t p_t_run0 = 0, p_t_run = 0;   // first event .. last decision, signatures included
 
@@ -1703,16 +1646,15 @@ static void unit_main(Unit* u) {
         if (jb.row < 0) {                                          // the node's signed record
             uint8_t m[53];
             signed_msg(u->j, nd.sign_k, nd.sign, m);
-            t_emu = true;
+            t_record = true;
             int ret = u_schnorr_check(u, m, sizeof(m), nd.sign + 32);
-            t_emu = false;
+            t_record = false;
             nd.sig_result.store(ret == 0 ? 1 : 2);
             continue;
         }
         uint64_t t0 = des_micros();
         const uint8_t* it = &p_row[(size_t)jb.row * DECS_ITEM];
         int bit = u_zero_test(u, it + 2, it + 2 + CELL_RAW);
-        EMU(EMU_ZT, 0, t0);
         p_bit[jb.row] = (int8_t)(bit < 0 ? 2 : bit);               // 2: failed (halts in the main loop)
         p_zt_us_units += des_micros() - t0;
         ++p_rows_tested;
@@ -1721,15 +1663,14 @@ static void unit_main(Unit* u) {
 }
 static void units_start() {
     for (int j = 1; j < NN; ++j) {
-      p_queues[j] = new UnitQ();
       for (int core = 0; core < g_cores; ++core) {
-        Unit* u = new Unit(); u->j = j; u->uq = p_queues[j];
+        Unit* u = new Unit(); u->j = j; u->uq = &p_queues[j];
         mbedtls_ecp_group_init(&u->grp); mbedtls_mpi_init(&u->negk); mbedtls_mpi_init(&u->one);
         mbedtls_ctr_drbg_init(&u->drbg); mbedtls_entropy_init(&u->ent); mbedtls_ecp_point_init(&u->idpub);
         mbedtls_ecp_group_load(&u->grp, DES_ECP_ID);
         mbedtls_mpi_copy(&u->negk, &g_neg_k); mbedtls_mpi_lset(&u->one, 1);
         mbedtls_ecp_copy(&u->idpub, &g_idpub[j]);
-        char pers[32]; snprintf(pers, sizeof(pers), "des_split unit %d core %d", j, core);
+        char pers[48]; snprintf(pers, sizeof(pers), "des_split unit %d core %d", j, core);
         mbedtls_ctr_drbg_seed(&u->drbg, mbedtls_entropy_func, &u->ent, (const uint8_t*)pers, strlen(pers));
         std::thread(unit_main, u).detach();
       }
@@ -1749,8 +1690,8 @@ static void plant_handle(const Frame& f) {
     case T_READY:
         if (h->seq > nd.ready) nd.ready = h->seq;
         break;
-    case T_SIGN:
-        if (h->seq == p_k && !nd.recorded) { memcpy(nd.sign, f.p(), SIGN_PAY); nd.sign_k = h->seq; }
+    case T_SIGN:                                   // not once its h_k was compared: a unit is checking it
+        if (h->seq == p_k && !nd.recorded && !nd.sig_queued) { memcpy(nd.sign, f.p(), SIGN_PAY); nd.sign_k = h->seq; }
         break;
     case T_DECS: {
         int n = (int)nd.expect.size();
@@ -2011,12 +1952,10 @@ static int move_factor(int f, int e, size_t& z0) {
     for (size_t m = 0; m < mv.to.size() && ret == 0; ++m) {
         uint8_t* out = nw + (size_t)mv.to[m] * CW;
         if (mv.nsrc[m] == 1) { memcpy(out, c + (size_t)mv.src[mv.src0[m]] * CW, CW); continue; }
-        uint64_t t1 = des_micros();
         std::vector<const uint8_t*> v;
         for (int s = 0; s < mv.nsrc[m]; ++s) v.push_back(c + (size_t)mv.src[mv.src0[m] + s] * CW);
         ret = cr_sum(v.data(), (int)v.size(), out);
         if (ret == 0) ret = pts_sum(v.data(), (int)v.size(), CELL_RAW, out + CELL_RAW);   // its W
-        EMU(EMU_MERGE, mv.nsrc[m], t1);
     }
     size_t R = (size_t)my_nrows();
     for (size_t o = 0; o < mv.orphan.size() && ret == 0; ++o) {
@@ -2049,9 +1988,9 @@ static void record_step() {
     memcpy(s_sign, g_chain[g_me], 32);
     memcpy(s_sign + SIGN_T, s_cur.T, PT_RAW);
     if (sign_due(s_k)) {
-        t_emu = true;                               // the board signs between events too
+        t_record = true;
         int ret = cr_sign(m, sizeof(m), s_sign + 32);
-        t_emu = false;
+        t_record = false;
         if (ret) { halt("signing failed"); return; }
     }
     send_simple(T_SIGN, DES_PLANT, s_k, s_sign, SIGN_PAY);
@@ -2132,7 +2071,6 @@ static void row_one() {
     uint16_t r16 = (uint16_t)r; memcpy(it, &r16, 2);
     int ret = cr_sum(v.data(), (int)v.size(), it + 2);
     if (ret == 0) ret = pts_sum(v.data(), (int)v.size(), CELL_RAW, it + 2 + CELL_RAW);   // D = Σ W = -k_j U
-    EMU(EMU_ROW, (int)v.size(), t0);
 #ifdef DES_TEST_CHEAT_STEP
     // A test of the audit only: the node adds an encryption of 1 to its first
     // row at one step, as a supervisor node that deviates would.
@@ -2184,10 +2122,8 @@ static void on_step(const Frame& f) {
     if (ret == 0 && g_dep.constwork) {
         uint8_t t[CELL_RAW];
         for (int a = adds; a < g_node_adds[g_me] && ret == 0; a += 2) {
-            uint64_t t1 = des_micros();
             memcpy(t, g_dummy, CELL_RAW); ret = cr_add_into(t, g_dummy);
             if (ret == 0) { const uint8_t* w[2] = {g_dummy, g_dummy}; uint8_t o[PT_RAW]; ret = pts_sum(w, 2, 0, o); }
-            EMU(EMU_MERGE, 2, t1);
         }
     }
     // Re-randomization: every cell gets a fresh encryption of zero, so that two
@@ -2196,11 +2132,9 @@ static void on_step(const Frame& f) {
         size_t base = (size_t)my_nrows() + (size_t)g_node_deficit[g_me];
         for (int i = 0; i < g_ncells[g_me] && ret == 0; ++i) {
             uint8_t* z = &s_cur.z[(base + i) * CW];
-            uint64_t t1 = des_micros();
             ret = cr_add_into(&s_c[(size_t)i * CW], z);
             if (ret == 0) { const uint8_t* w[2] = {&s_c[(size_t)i * CW + CELL_RAW], z + CELL_RAW};
                             ret = pts_sum(w, 2, 0, &s_c[(size_t)i * CW + CELL_RAW]); }
-            EMU(EMU_RR, 1, t1);
             memset(z, 0, CW);
         }
     }
@@ -2314,7 +2248,9 @@ static void sup_setup() {
     cr_random_bytes(s_seed, sizeof(s_seed));
     {
         std::vector<uint8_t> t = tables_bytes();
-        std::vector<uint8_t> m((const uint8_t*)"des_split commit", (const uint8_t*)"des_split commit" + 16);
+        std::vector<uint8_t> m;
+        m.reserve(16 + 1 + 32 + t.size());                             // no copy of the seed left behind by a reallocation
+        m.insert(m.end(), (const uint8_t*)"des_split commit", (const uint8_t*)"des_split commit" + 16);
         m.push_back((uint8_t)g_me);
         m.insert(m.end(), s_seed, s_seed + 32);
         m.insert(m.end(), t.begin(), t.end());

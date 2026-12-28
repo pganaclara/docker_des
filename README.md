@@ -81,7 +81,9 @@ o evento sai de um estado em que ele mesmo entra, e reverter não dá uma
 permutação. O motor sempre usou outra regra (liga cada estado em que o evento só
 entra a um de que ele só sai), que dá nos 997. Conferido por módulo (todos) e,
 no UltraDES, `minimize(G ‖ controladores)` ≅ `minimize(monolítico)` (ct2, ct3,
-FMS; nos ct4 e ct5 a composição não cabe na memória). **Custo**: nos módulos
+FMS; nos ct4 e ct5 a composição não cabe na memória). `tools/check/check.py`, em
+Python puro, refaz os supervisores e confere os cinco, ct4 e ct5 inclusive, contra
+o monolítico, estado a estado (~10 s). **Custo**: nos módulos
 grandes o filtro desfaz boa parte da localização (ct4 e ct5: quase cópias de
 S_j). O ct6 não foi feito (maior S_j com 176 648 estados, acima dos índices de
 16 bits).
@@ -227,6 +229,7 @@ scripts/run.sh fms-loc-8                               # um cenário, com os log
 python3 scripts/linkability.py results/<data>-reads    # duas leituras
 python3 scripts/timing.py results/<data>-base loc      # o tempo por evento
 python3 scripts/exposure.py                            # o que um nó expõe
+python3 tools/check/check.py                           # confere os localizados sem o UltraDES
 tools/ultrades/run.sh                                  # refaz os localizados com o UltraDES
 ```
 
@@ -286,7 +289,7 @@ docker_des/
 │                e os supervisor_loc_*.h gerados; UPSTREAM.md diz de onde vem cada um
 ├── tools/       ultrades/ (run.sh, localize.py, injective.py, models.py, make_header.py: localização
 │                no UltraDES, filtro injetivo, verificação; o notebook do PHE-SCT),
-│                check/ (conferência independente em Python puro)
+│                check/ (check.py: conferência independente em Python puro)
 ├── src/         des_container_main.cpp (um nó), des_audit.cpp (o auditor)
 ├── scenarios/   os 13 cenários; as variações são opções do run.sh
 ├── scripts/     run.sh, run-all.sh, summarize.py, table.py, linkability.py, timing.py,

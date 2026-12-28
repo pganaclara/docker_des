@@ -53,8 +53,9 @@ duas placas).
 | uma linha por evento controlável | uma linha por controlador e evento que ele decide |
 | a placa supervisor faz D = -k_1 U a cada linha | o nó guarda W = -k_j U com cada célula: D é uma soma, sem multiplicação no passo |
 | a placa da planta testa as linhas | uma unidade (thread) da planta por nó, em paralelo; opcionalmente duas (`DES_CORES=2`) |
+| quadros autenticados com HMAC-SHA256; as linhas (cifras ElGamal) vão sem outra cifra | todo quadro cifrado e autenticado com AES-256-GCM: a rede não vê as linhas |
 | um registro assinado por passo | um registro encadeado por passo, assinado a cada K passos (`DES_SIGN_EVERY`, padrão 10) |
-| estoque de Enc(0) no boot, para o traço | estoque no boot para K passos, reposto entre eventos: execuções sem fim |
+| estoque de Enc(0) no boot, para o traço | estoque no boot para `DES_POOL_STEPS` passos, reposto entre eventos: execuções sem fim |
 | células só se movem: duas leituras se casam | re-randomização opcional de toda célula a cada passo |
 | — | trabalho constante opcional: as mesmas somas de pontos qualquer que seja o evento |
 
@@ -142,7 +143,7 @@ acima dos índices de 16 bits do cabeçalho, e a localização levaria horas.
    o nó apaga `e_j` em seguida.
 3. O nó j cifra o estado inicial dos seus controladores sob `Y_0 + Y_j`, a
    partir da semente, deriva `z_0` e **apaga a semente**; manda as linhas do
-   passo 0; sorteia o estoque dos primeiros K passos e manda `READY(1)`.
+   passo 0; sorteia o estoque dos primeiros `DES_POOL_STEPS` passos e manda `READY(1)`.
 
 ## 4. Um passo
 
@@ -150,13 +151,13 @@ acima dos índices de 16 bits do cabeçalho, e a localização levaria horas.
 |---|---|---|
 | `STEP(k)` | planta → cada nó | o código do evento (ou "nenhum") XOR `HMAC(K_{j,k}, "event")`; depois os dois lados fazem `K_{j,k+1} = HMAC(K_{j,k}, "next")` |
 | `DECS(k)` | nó → planta | uma linha por quadro: `(r, U, V, D_j)`, onde `(U, V)` = soma das células dos estados que permitem o evento da linha ⊞ Enc(0) e `D_j = -k_j U` = soma dos `W` dessas células e do Enc(0) |
-| `SIGN(k)` | nó → planta | `h_k = SHA-256(h_{k-1} || k || evento cifrado || H(linhas))`; assinado no boot, a cada `DES_SIGN_EVERY` passos e no último |
+| `SIGN(k)` | nó → planta | `h_k = SHA-256(h_{k-1} || k || evento cifrado || H(linhas) || T_k)` e `T_k` (seção 5); assinado no boot, a cada `DES_SIGN_EVERY` passos e no último |
 | `READY(k+1)` | nó → planta | o estoque do passo seguinte está pronto |
 | `NACK` | planta → nó | as linhas que faltam (depois de 2 × o intervalo entre linhas + 300 ms) |
 
 O nó, ao receber `STEP(k)`: decifra o código; se for um evento do seu
 alfabeto, move as células de cada controlador que o tem pela permutação do
-evento (a completion do PHE-SCT: cada estado que o evento deixa sem entrar
+evento (a mesma regra do `move_all` do PHE-SCT: cada estado que o evento deixa sem entrar
 recebe a célula de um estado em que ele entra sem sair); com trabalho
 constante, completa com somas fictícias até o máximo do nó; com
 re-randomização, soma um Enc(0) a toda célula; manda as linhas, uma por
@@ -197,7 +198,7 @@ controlável quando um temporizador venceria antes de o passo dele terminar
 (pela média dos passos até ali). Um não controlável é **atrasado** quando, ao
 vencer o temporizador, os supervisores ainda estavam no evento anterior; o
 resumo conta quantos e o atraso máximo. Os cenários `*-loc-pl-*` usam 200 ms
-(500 ms no ct4 e no ct5, onde um passo é mais longo), de 3 a 10 vezes o tempo
+(500 ms no ct4 e 5 s no ct5, onde um passo é mais longo), de 3 a 10 vezes o tempo
 de um passo.
 
 ## 5. O estoque de Enc(0)
@@ -240,7 +241,7 @@ casam; `scripts/timing.py`, se o tempo das linhas separa eventos.
 
 ## 7. Auditoria
 
-Igual à do protocolo 7, agora sobre o evento cifrado e as linhas: o
+O
 `des_audit` abre o compromisso com a semente do nó, confere a parcela e a chave
 efêmera, **vira o nó** alimentando o mesmo motor com os quadros que a planta lhe
 mandou e compara cada linha; recupera a aleatoriedade nova de cada passo com a sua

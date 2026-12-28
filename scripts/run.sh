@@ -40,7 +40,7 @@ scenario=scenarios/${options[0]}.env
 
 # The scenario, then whatever the caller set on the command line wins.
 vars=(DES_PROBLEM DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_POOL_STEPS DES_RERAND
-      DES_CONSTWORK DES_CHANGED_ROWS DES_LOCAL_EVENTS DES_SIGN_EVERY DES_PLANTS_IN_NODES DES_UNCTRL_MS DES_CORES DES_DUMP DES_IMAGE DES_EMU_MUL_MS DES_EMU_ADD_MS DES_EMU_ROW_MS DES_EMU_ADDJ_MS DES_EMU_ZT_MS DES_EMU_RR_MS DES_PACE_US
+      DES_CONSTWORK DES_CHANGED_ROWS DES_LOCAL_EVENTS DES_SIGN_EVERY DES_PLANTS_IN_NODES DES_UNCTRL_MS DES_CORES DES_DUMP DES_IMAGE DES_PACE_US
       DES_LOSS_PCT DES_LINGER_MS DES_RUN_TIMEOUT_S DES_CPUS)
 declare -A over=()
 for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && over[$v]=${!v}; done
@@ -72,7 +72,7 @@ if [[ ${DRY:-0} == 1 ]]; then for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && echo
 
 out="${DES_RESULTS_DIR:-results}/$(date +%Y%m%d-%H%M%S)-$name"
 mkdir -p "$out"
-{ for v in "${vars[@]}" EXPECT_DEVIATION; do [[ -n ${!v+x} ]] && echo "$v=${!v}"; done; } > "$out/scenario.env"
+{ for v in "${vars[@]}" DES_AUDIT EXPECT_DEVIATION; do [[ -n ${!v+x} ]] && echo "$v=${!v}"; done; } > "$out/scenario.env"
 
 services=()
 for ((k = 0; k <= M; ++k)); do services+=("node$k"); done
@@ -102,7 +102,7 @@ for s in "${services[@]}"; do
     cid=$("${dc[@]}" ps -aq "$s")
     docker inspect -f '{{.State.ExitCode}}' "$cid" > "$out/$s.exit" 2>/dev/null || echo 255 > "$out/$s.exit"
 done
-docker run --rm --entrypoint cat docker-des:phe /opt/des/bin/BUILD_INFO > "$out/BUILD_INFO" 2>/dev/null || true
+docker run --rm --entrypoint cat "${DES_IMAGE:-docker-des:phe}" /opt/des/bin/BUILD_INFO > "$out/BUILD_INFO" 2>/dev/null || true
 "${dc[@]}" down --remove-orphans >/dev/null 2>&1 || true
 
 # The audit: every supervisor node redone from its seed (printed in its summary,

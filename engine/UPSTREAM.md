@@ -11,7 +11,8 @@
 Além do PHE-SCT, este repositório acrescenta: unidades da planta em paralelo (uma
 thread por nó, `DES_CORES=2` para duas), `W = -k_j U` guardado com cada célula
 (o nó não multiplica no passo), registros assinados a cada `DES_SIGN_EVERY` passos,
-a planta cifrada nos nós (`DES_PLANTS_IN_NODES`) e o temporizador dos eventos não
+a planta cifrada nos nós (`DES_PLANTS_IN_NODES`), quadros cifrados com AES-256-GCM (no PHE-SCT, HMAC),
+aleatoriedade nova nos Enc(0) a cada passo (protocolo 11) e o temporizador dos eventos não
 controláveis (`DES_UNCTRL_MS`).
 
 O que vem de cada commit do PHE-SCT depois de `760003a`:
