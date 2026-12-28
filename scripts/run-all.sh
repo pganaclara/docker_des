@@ -17,7 +17,7 @@
 #   REPEAT=3 scripts/run-all.sh fms    every scenario 3 times
 #
 # Writes results/<timestamp>-<group>/: one folder per run (scripts/run.sh), and
-# tabela.md / tabela.json over all of them (scripts/table.py).
+# table.md / table.json over all of them (scripts/table.py).
 # =============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."

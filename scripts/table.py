@@ -4,7 +4,7 @@
     python3 scripts/table.py results/<timestamp>-<group>/
 
 Reads the summary.json of every run folder, groups the repetitions of a
-scenario, and writes tabela.md and tabela.json next to them. A step's time is
+scenario, and writes table.md and table.json next to them. A step's time is
 the mean over its steps; with repetitions, the table gives the mean of the
 runs' means, their standard deviation and a 95 % confidence interval
 (Student's t) of that mean.
@@ -79,8 +79,8 @@ def main(d):
             'late_max_ms': max(r['plant'].get('late_max_ms', 0) for r in ok),
         }
         rows.append(row)
-    json.dump(rows, open(os.path.join(d, 'tabela.json'), 'w'), indent=1)
-    L = ['| scenario | runs | family | nodes | states | rows | steps | step (ms) | ±IC95 | sd | min .. max | '
+    json.dump(rows, open(os.path.join(d, 'table.json'), 'w'), indent=1)
+    L = ['| scenario | runs | family | nodes | states | rows | steps | step (ms) | ±CI95 | sd | min .. max | '
          'zero tests | per event (ms) | boot (s) | decisions | resent |',
          '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|']
     for r in rows:
@@ -99,7 +99,7 @@ def main(d):
               '| scenario | timer (ms) | uncontrollable fired | late | max late (ms) |', '|---|---|---|---|---|']
         L += [f'| {r["scenario"]} | {r["unctrl_ms"]} | {r["unctrl_fired"]} | {r["unctrl_late"]} | {r["late_max_ms"]} |' for r in T]
     text = '\n'.join(L) + '\n'
-    open(os.path.join(d, 'tabela.md'), 'w').write(text)
+    open(os.path.join(d, 'table.md'), 'w').write(text)
     print(text)
 
 

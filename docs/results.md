@@ -1,10 +1,10 @@
-# Resultados
+# Results
 
-28/12/2026, protocolo 11, 3 execuções por cenário, numa máquina virtual com 4 processadores. Tempos em ms: média das execuções e intervalo de confiança de 95 %. Cada seção é um grupo de `scripts/run-all.sh`, que refaz a tabela em `results/`; os nomes dos cenários estão no README.
+2026-12-28, protocol 11, 3 runs per scenario, on a virtual machine with 4 processors. Times in ms: mean of the runs and 95 % confidence interval. Each section is a group of `scripts/run-all.sh`, which rebuilds the table in `results/`; the scenario names are explained in the README.
 
-## Monolítico, modulares locais e localizados (`base`)
+## Monolithic, local modular and localized supervisors (`base`)
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-mono-1 | 1 | 45 | 7 | 28 | **7.9** | 1.7 | 8.0 | 0.30 | PASS 513 |
 | ct2-lmod-2 | 2 | 28 | 10 | 28 | **6.7** | 2.0 | 6.8 | 0.23 | PASS 513 |
@@ -18,9 +18,9 @@
 | ct3-loc-3+priv | 3 | 607 | 13 | 44 | **48.9** | 5.2 | 365.6 | 0.97 | PASS 1284 |
 | fms-loc-8+priv | 8 | 538 | 39 | 44 | **62.6** | 14.8 | 281.2 | 0.71 | PASS 1677 |
 
-## Um container por componente da planta, com temporizadores (`plants`)
+## One container per plant component, with timers (`plants`)
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-loc-pl-4 | 4 | 34 | 23 | 200 | **9.9** | 0.7 | 10.0 | 2.38 | PASS 8442 |
 | ct3-loc-pl-6 | 6 | 624 | 35 | 200 | **19.0** | 4.2 | 19.4 | 3.11 | PASS 13266 |
@@ -38,9 +38,9 @@ Timers (plant and controllers in the same container): an uncontrollable event so
 | ct5-loc-pl-10 | 5000 | 148 | 47 | 644 |
 | fms-loc-pl-8 | 200 | 285 | 73 | 69 |
 
-## Só as linhas alteradas; todo evento para todo nó (`options`)
+## Only the changed rows; every event to every node (`options`)
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-loc-2+chg | 2 | 23 | 9 | 28 | **3.3** | 0.1 | 3.5 | 0.21 | PASS 513 |
 | ct2-loc-2+all | 2 | 23 | 9 | 28 | **5.7** | 0.2 | 5.8 | 0.21 | PASS 513 |
@@ -49,9 +49,9 @@ Timers (plant and controllers in the same container): an uncontrollable event so
 | fms-loc-8+chg | 8 | 538 | 39 | 44 | **13.9** | 0.7 | 14.3 | 1.19 | PASS 1677 |
 | fms-loc-8+all | 8 | 538 | 39 | 44 | **28.6** | 0.1 | 29.5 | 1.25 | PASS 1677 |
 
-## Os localizados em mais ou menos nós (`scale`)
+## The localized controllers on more or fewer nodes (`scale`)
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-loc-2+n1 | 1 | 23 | 9 | 28 | **6.1** | 0.3 | 6.2 | 0.31 | PASS 513 |
 | ct2-loc-2 | 2 | 23 | 9 | 28 | **5.5** | 1.2 | 5.7 | 0.21 | PASS 513 |
@@ -65,9 +65,9 @@ Timers (plant and controllers in the same container): an uncontrollable event so
 | fms-loc-8 | 8 | 538 | 39 | 44 | **29.0** | 1.5 | 30.4 | 1.18 | PASS 1677 |
 | fms-loc-8+n16 | 16 | 538 | 39 | 44 | **32.9** | 0.6 | 34.6 | 0.88 | PASS 1677 |
 
-## Duas threads por unidade da planta (`dualcore`)
+## Two threads per plant unit (`dualcore`)
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-loc-2+dc | 2 | 23 | 9 | 28 | **3.9** | 0.3 | 4.1 | 0.21 | PASS 513 |
 | ct2-loc-2+n5+dc | 5 | 23 | 9 | 28 | **4.5** | 0.5 | 4.8 | 0.12 | PASS 513 |
@@ -76,29 +76,29 @@ Timers (plant and controllers in the same container): an uncontrollable event so
 | fms-loc-8+dc | 8 | 538 | 39 | 44 | **21.9** | 0.8 | 22.3 | 1.18 | PASS 1677 |
 | fms-loc-8+n16+dc | 16 | 538 | 39 | 44 | **22.8** | 1.3 | 23.6 | 0.81 | PASS 1677 |
 
-## Perda de quadros (`loss`)
+## Frame loss (`loss`)
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-loc-2+loss5 | 2 | 23 | 9 | 28 | **285.6** | 423.2 | 460.0 | 0.21 | PASS 513 |
 | ct2-loc-2+loss10 | 2 | 23 | 9 | 28 | **498.3** | 251.8 | 738.4 | 0.21 | PASS 513 |
 | ct3-loc-3+loss10+priv | 3 | 607 | 13 | 44 | **932.4** | 145.3 | 1399.1 | 0.93 | PASS 1284 |
 | fms-loc-8+loss10+priv | 8 | 538 | 39 | 44 | **1729.7** | 370.8 | 2151.6 | 0.68 | PASS 1677 |
 
-## 1000 eventos do planejador (`plan`)
+## 1000 events of the planner (`plan`)
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-loc-2+plan+priv | 2 | 23 | 9 | 1000 | **6.2** | 0.1 | 21.2 | 0.05 | PASS 16275 |
 | ct3-loc-3+plan+priv | 3 | 607 | 13 | 1000 | **45.6** | 0.4 | 353.3 | 0.94 | PASS 25590 |
 | fms-loc-8+plan+priv | 8 | 538 | 39 | 1000 | **58.0** | 1.3 | 267.0 | 0.60 | PASS 33888 |
 | ct3-mono-1+plan | 1 | 419 | 11 | 1000 | **59.5** | 1.9 | 70.7 | 0.72 | PASS 25590 |
 
-## Leitura da memória inteira (`reads`)
+## Reading the whole memory (`reads`)
 
-Quem lê a memória inteira de um nó prevê 100 % das células do passo que já está no estoque; das dos passos seguintes, 100 % sem re-randomização e **0 %** com ela (`+priv`), em todos os nós.
+A reader of the whole memory of a node predicts 100 % of the cells of the step already in the stock; of the later steps, 100 % without re-randomization and **0 %** with it (`+priv`), in every node.
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct3-mono-1+reads | 1 | 419 | 11 | 44 | **65.9** | 17.0 | 66.1 | 1.08 | PASS 1284 |
 | ct3-loc-3+reads | 3 | 607 | 13 | 44 | **11.4** | 6.1 | 11.7 | 0.52 | PASS 1284 |
@@ -106,20 +106,20 @@ Quem lê a memória inteira de um nó prevê 100 % das células do passo que já
 | fms-loc-8+reads | 8 | 538 | 39 | 44 | **29.3** | 1.5 | 29.8 | 1.20 | PASS 1677 |
 | fms-loc-8+reads+priv | 8 | 538 | 39 | 44 | **142.8** | 28.0 | 363.8 | 0.64 | PASS 1677 |
 
-## Controle: a mesma leitura sem a aleatoriedade nova (`reads-old`)
+## Control: the same read without the fresh randomness (`reads-old`)
 
-Sem a aleatoriedade nova, a re-randomização não protege: prevê 100 % das células, até o fim do teste (10 passos).
+Without the fresh randomness, re-randomization does not protect: the reader predicts 100 % of the cells, up to the end of the test (10 steps).
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct3-loc-3+reads+priv | 3 | 607 | 13 | 44 | **217.1** | 57.9 | 544.7 | 1.10 | PASS 1284 |
 | fms-loc-8+reads+priv | 8 | 538 | 39 | 44 | **201.4** | 11.7 | 417.4 | 0.67 | PASS 1677 |
 
-## Execuções auditadas (`audit`)
+## Audited runs (`audit`)
 
-O auditor refez todos os nós das 18 execuções sem achar desvio.
+The auditor rebuilt every node of the 18 runs and found no deviation.
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-mono-1 | 1 | 45 | 7 | 28 | **8.6** | 7.0 | 8.8 | 0.32 | PASS 513 |
 | ct2-loc-2 | 2 | 23 | 9 | 28 | **5.9** | 4.7 | 6.2 | 0.21 | PASS 513 |
@@ -128,11 +128,11 @@ O auditor refez todos os nós das 18 execuções sem achar desvio.
 | ct2-loc-2+loss10 | 2 | 23 | 9 | 28 | **562.0** | 332.7 | 859.6 | 0.21 | PASS 513 |
 | ct2-loc-2+plan+priv | 2 | 23 | 9 | 1000 | **8.2** | 5.3 | 25.4 | 0.07 | PASS 16275 |
 
-## Nós que trapaceiam no passo 3 (`cheat`)
+## Nodes that cheat at step 3 (`cheat`)
 
-O desvio é proposital: a planta vê uma decisão errada e o auditor apontou o passo 3 e a linha certa nas 30 auditorias.
+The deviation is on purpose: the plant sees a wrong decision, and the auditor pointed out step 3 and the right row in all 30 audits.
 
-| scenario | nodes | states | rows | steps | step (ms) | ±IC95 | per event (ms) | boot (s) | decisions |
+| scenario | nodes | states | rows | steps | step (ms) | ±CI95 | per event (ms) | boot (s) | decisions |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ct2-loc-2 | 2 | 23 | 9 | 28 | **5.8** | 0.7 | 5.9 | 0.21 | FAIL 513 |
 | fms-loc-8 | 8 | 538 | 39 | 44 | **29.0** | 0.4 | 29.9 | 1.16 | FAIL 1677 |
