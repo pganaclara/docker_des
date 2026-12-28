@@ -15,7 +15,7 @@
 #   4. adds Docker's apt repository and signing key;
 #   5. installs docker-ce, the CLI, containerd, buildx and the compose plugin;
 #   6. adds you to the `docker` group and starts the service;
-#   7. installs python3 (used by scripts/summarize.py) if missing.
+#   7. installs python3 (used by scripts/report.py) if missing.
 #
 # Idempotent: running it again only re-checks. It does NOT install Docker
 # Desktop — the alternative, if you prefer a Windows GUI; the repo works with

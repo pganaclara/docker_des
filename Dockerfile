@@ -5,7 +5,7 @@
 # The image carries one binary per supervisor header (engine/supervisor_data_*.h),
 # all compiled from the same engine with the same settings; the container's
 # environment says which problem, which deployment and which node it is
-# (compose.yaml, scenarios/*.env).
+# (compose.yaml, scenarios.conf).
 #
 #   docker compose build            (or: docker build -t docker-des:phe .)
 #
@@ -23,7 +23,7 @@ RUN apt-get update \
 WORKDIR /src
 COPY engine/ engine/
 COPY src/ src/
-# The data headers and the transport are the files of PHE-SCT and esp32_crypto (engine/UPSTREAM.md).
+# The data headers and the transport are the files of PHE-SCT and esp32_crypto (docs/architecture.md, section 10).
 RUN cd engine && sha256sum -c --quiet SHA256SUMS
 
 # NIST P-192, P-224 or P-256 (every node of a cell must use the same).
@@ -66,7 +66,26 @@ FROM ${UBUNTU_IMAGE}
 # Nothing to install: the binaries link mbedTLS statically.
 RUN useradd --system --no-create-home --shell /usr/sbin/nologin des
 COPY --from=build /out/ /opt/des/bin/
-COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/des-entrypoint
+# des-entrypoint <node> (compose passes it as `command`; 0 = the plant): picks the binary of the
+# problem and execs it, so that the node replaces the shell and receives docker's SIGTERM.
+COPY --chmod=0755 <<'EOF' /usr/local/bin/des-entrypoint
+#!/bin/sh
+set -eu
+
+node="${1:-${DES_NODE:-}}"
+problem="${DES_PROBLEM:-cluster_tool_2}"
+if [ -z "$node" ]; then
+    echo "usage: des-entrypoint <node>" >&2
+    exit 3
+fi
+bin="/opt/des/bin/des_node_${problem}"
+if [ ! -x "$bin" ]; then
+    echo "this image has no binary for the problem ${problem}:" >&2
+    cat /opt/des/bin/BUILD_INFO >&2
+    exit 3
+fi
+exec "$bin" "$node"
+EOF
 # The node needs no privilege at all.
 USER des
 # The multicast group port (engine/des_split.h).

@@ -236,7 +236,7 @@ is worth repeating it in Scopus/IEEE Xplore with terms such as
 | claim | evidence | literature |
 |---|---|---|
 | One controller per container is a legitimate way to deploy control | `compose.yaml`, scenarios `*-loc-pl-*` | [1], [2], [5], [9] |
-| Distribution preserves the behavior of the monolithic supervisor | verification in UltraDES and in `tools/check/check.py`; all decisions equal to those of the supervisor in the clear | [14], [16], [18] |
+| Distribution preserves the behavior of the monolithic supervisor | verification in UltraDES and in `tools/check.py`; all decisions equal to those of the supervisor in the clear | [14], [16], [18] |
 | Distributing speeds it up, up to the limit of the busiest node | tables `base` and `scale` of [`results.md`](results.md) | [18], [22]; [43] |
 | Frame loss does not change the decisions | table `loss` | [20], [21], [33] |
 | UDP is enough as a transport | end-to-end reliability in the protocol; multicast | [33], [36] |
@@ -251,7 +251,7 @@ is worth repeating it in Scopus/IEEE Xplore with terms such as
 | Scalability in the number of nodes | distributed SCT [18], [22] | done: 1 to 16 nodes | `scripts/run-all.sh scale` |
 | Deadlines | vPLC [9]–[11] | partial: late uncontrollable events; no PREEMPT_RT | `scripts/run-all.sh plants` |
 | Robustness to loss | networked SCT [20], [21] | done: 5 % and 10 % | `scripts/run-all.sh loss` |
-| Equivalence with the monolithic supervisor | SCT [16] | done: ct2 to ct5 and FMS | `python3 tools/check/check.py` |
+| Equivalence with the monolithic supervisor | SCT [16] | done: ct2 to ct5 and FMS | `python3 tools/check.py` |
 | Robustness to delay | [19], [22] | not done | — |
 | Overhead of the container | [3], [12] | not done with this engine | — |
 

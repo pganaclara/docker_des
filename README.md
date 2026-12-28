@@ -71,18 +71,18 @@ cheat at step 3 were pointed out at step 3, at the right row, in all 6 runs
 | ct3 | 419 | 10 + 167 | 7, 158 | 5 | 607 | 45.6 s |
 | ct4 | 4,184 | 10 + 1,661 | 9, 7,434 | 7 | 11,534 | 32.8 + 39.9 s |
 | ct5 | 42,964 | 10 + 16,996 | 11, 137,717 | 9 | 152,961 | 254.6 + 1028 s |
-| FMS | 45,504 | 7 supervisors, 327 | 16, 106 | 6 | 538 | 129.9 s |
+| FMS | 45,504 | 7 supervisors, 327 | 16, 106 | 5 | 538 | 129.9 s |
 
 The filter (`tools/ultrades/injective.py`) splits the states of each UltraDES
 controller, never merging any, until every event is injective; each event then
 becomes a permutation of the cells. Completing the event by reversing its
 transitions does **not** work here: in 143 of the 997 controller/event pairs the
-event leaves a state that it also enters, and reversing does not give a
-permutation. The engine uses another rule, that of PHE-SCT's `move_all` (it links
+event makes a chain of two or more transitions that does not close into a cycle,
+and reversing does not give a permutation. The engine uses another rule, that of PHE-SCT's `move_all` (it links
 each state that the event only enters to one that it only leaves), which works in
 all 997. Checked per module (all problems) and, in UltraDES,
 `minimize(G ‖ controllers)` ≅ `minimize(monolithic)` (ct2, ct3, FMS; for ct4 and
-ct5 the composition does not fit in memory). `tools/check/check.py`, in pure
+ct5 the composition does not fit in memory). `tools/check.py`, in pure
 Python, rebuilds the supervisors and checks all five, ct4 and ct5 included,
 against the monolithic supervisor, state by state (~10 s). **Cost**: in the large
 modules the filter undoes much of the localization (ct4 and ct5: nearly copies of
@@ -184,12 +184,12 @@ local modular supervisor.
 
 ### 7. What leaks
 
-- **One read of a node** ([`docs/exposure.md`](docs/exposure.md)): the node with
+- **One read of a node** (`scripts/analyze.py exposure`): the node with
   the most states holds 29 % (ct2), 73 % (ct3) and 58 % (FMS, of the local modular
   supervisors) of the states (before the filter: 20 %, 19 %, 10 %); with one
   component per node, 37 % in ct3. With the monolithic supervisor in one node,
   100 % and every event.
-- **Two reads** (`scripts/linkability.py`, groups `reads` and `reads-old`): a
+- **Two reads** (`scripts/analyze.py reads`, groups `reads` and `reads-old`): a
   program plays a reader of the **whole** memory of a node (cells, stock and the
   key `z`) who also knows every later event, and tries to predict the cells of the
   next steps. Without re-randomization it predicts 100 %, always. With the Enc(0)
@@ -197,7 +197,7 @@ local modular supervisor.
   randomness at every step (protocol 11), it predicts the step already in the
   stock and 0 % of the later ones**, in every node. Reads at every step, or a
   continuous read, still follow the state of the node.
-- **Timing** (`scripts/timing.py`): the spread across events of the time of each
+- **Timing** (`scripts/analyze.py timing`): the spread across events of the time of each
   node's last row is 1.0 to 3.5 times the standard deviation within an event (0.5
   to 22 ms): whoever measures many steps may still tell some events apart.
   Constant work does not remove it.
@@ -231,10 +231,10 @@ scripts/run-all.sh audit         # every node audited afterwards
 scripts/run-all.sh cheat         # nodes that cheat at step 3: the audit finds them
 REPEAT=3 scripts/run-all.sh base # each scenario 3 times
 scripts/run.sh fms-loc-8                               # one scenario, with live logs
-python3 scripts/linkability.py results/<date>-reads    # two reads
-python3 scripts/timing.py results/<date>-base loc      # the time per event
-python3 scripts/exposure.py                            # what a node exposes
-python3 tools/check/check.py                           # checks the localized controllers without UltraDES
+python3 scripts/analyze.py reads results/<date>-reads  # two reads
+python3 scripts/analyze.py timing results/<date>-base loc  # the time per event
+python3 scripts/analyze.py exposure                    # what a node exposes
+python3 tools/check.py                                 # checks the localized controllers without UltraDES
 tools/ultrades/run.sh                                  # rebuilds the localized controllers with UltraDES
 ```
 
@@ -242,7 +242,7 @@ tools/ultrades/run.sh                                  # rebuilds the localized 
 
 ## Scenarios
 
-Thirteen files in `scenarios/`:
+Thirteen, one per line of `scenarios.conf`:
 
 | scenario | what it is |
 |---|---|
@@ -290,16 +290,15 @@ Variations are options added to the name, for example `scripts/run.sh fms-loc-8+
 
 ```
 docker_des/
-├── engine/      des_split.h (the protocol), des_transport.h, the supervisor headers
-│                and the generated supervisor_loc_*.h; UPSTREAM.md says where each one comes from
-├── tools/       ultrades/ (run.sh, localize.py, injective.py, models.py, make_header.py: localization
-│                in UltraDES, injective filter, verification; the PHE-SCT notebook),
-│                check/ (check.py: independent check in pure Python)
-├── src/         des_container_main.cpp (one node), des_audit.cpp (the auditor)
-├── scenarios/   the 13 scenarios; variations are options of run.sh
-├── scripts/     run.sh, run-all.sh, summarize.py, table.py, linkability.py, timing.py,
-│                exposure.py, make_keys.py, install-docker-wsl.sh
-└── docs/        architecture.md, exposure.md, literature.md, results.md
+├── scenarios.conf   the 13 scenarios; variations are options of run.sh
+├── engine/          des_split.h (the protocol), des_transport.h, the supervisor headers and the
+│                    generated supervisor_loc_*.h (where each comes from: docs/architecture.md, section 10)
+├── src/             des_container_main.cpp (one node), des_audit.cpp (the auditor)
+├── scripts/         run.sh, run-all.sh, report.py (summaries and tables), analyze.py (what leaks),
+│                    make_keys.py, install-docker-wsl.sh
+├── tools/           check.py (independent check in pure Python); ultrades/ (localization in UltraDES,
+│                    injective filter, verification; the PHE-SCT notebook)
+└── docs/            architecture.md, literature.md, results.md
 ```
 
 ## Earlier versions

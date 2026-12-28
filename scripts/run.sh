@@ -2,7 +2,7 @@
 # =============================================================================
 # run.sh — run and summarise one scenario
 # =============================================================================
-#   scripts/run.sh fms-loc-8                          scenarios/fms-loc-8.env
+#   scripts/run.sh fms-loc-8                          the line fms-loc-8 of scenarios.conf
 #   scripts/run.sh fms-loc-8+priv+loss10              the same with options, in any order:
 #       priv     every cell re-randomized at every step, constant work, stock of one step
 #       chg      only the rows of the controllers that the event moved
@@ -11,7 +11,7 @@
 #       nK       the controllers on K nodes (1 .. one per controller)
 #       lossP    P % of the received frames dropped
 #       plan     1000 events of the planner, the stock topped up between events
-#       reads    the reader of a node's whole memory (scripts/linkability.py)
+#       reads    the reader of a node's whole memory (scripts/analyze.py reads)
 #   DRY=1 scripts/run.sh ...                          only print the variables
 #   QUIET=1 scripts/run.sh ct2-mono-1                 no live log, summary only
 #   DES_BUILD=1 scripts/run.sh ...                    build the image first
@@ -26,17 +26,17 @@
 #   nodeK.log      the node's full log
 #   nodeK.exit     its exit status
 #   scenario.env   the scenario, with the variables actually used
-#   summary.md     table and verdict (scripts/summarize.py)
+#   summary.md     table and verdict (scripts/report.py)
 #   summary.json   the same, machine-readable
-# Exit status: summarize.py's — 0 when every decision matched and no node halted.
+# Exit status: report.py's — 0 when every decision matched and no node halted.
 # =============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-name=$(basename "${1:?usage: scripts/run.sh <scenario>[+option...]}" .env)
+name=${1:?usage: scripts/run.sh <scenario>[+option...]}
 IFS=+ read -ra options <<< "$name"
-scenario=scenarios/${options[0]}.env
-[[ -f $scenario ]] || { echo "no such scenario: $scenario" >&2; exit 2; }
+scenario=$(awk -v n="${options[0]}" '$1 == n { $1 = ""; print }' scenarios.conf)
+[[ -n $scenario ]] || { echo "no such scenario in scenarios.conf: ${options[0]}" >&2; exit 2; }
 
 # The scenario, then whatever the caller set on the command line wins.
 vars=(DES_PROBLEM DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_POOL_STEPS DES_RERAND
@@ -44,7 +44,7 @@ vars=(DES_PROBLEM DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_P
       DES_LOSS_PCT DES_LINGER_MS DES_RUN_TIMEOUT_S DES_CPUS)
 declare -A over=()
 for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && over[$v]=${!v}; done
-set -a; source "$scenario"
+set -a; eval "$scenario"
 for o in "${options[@]:1}"; do
     case $o in
       priv)  DES_RERAND=1 DES_CONSTWORK=1 ;;
@@ -121,4 +121,4 @@ if [[ ${DES_AUDIT:-0} == 1 && -s $out/run.bin ]]; then
     done
 fi
 
-python3 scripts/summarize.py "$out"
+python3 scripts/report.py "$out"

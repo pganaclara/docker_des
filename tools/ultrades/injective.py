@@ -4,8 +4,8 @@ The method of PHE-SCT updates an encrypted state only
 by MOVING its cells, which needs every event of a controller to be injective:
 no two states go to the same state with the same event; then a
 completion makes every event a permutation. (Reversing the
-transitions is not enough: here an event may leave a state that it
-also enters. The engine pairs the states only entered with those only left; see
+transitions is not enough: here an event may make a chain of two or
+more transitions that is not a cycle. The engine pairs the states only entered with those only left; see
 the comment above struct Moves in des_split.h.) The local
 modular supervisors S_j of UltraDES satisfy it (each event labels at most one
 transition of each plant component and specification); the localized

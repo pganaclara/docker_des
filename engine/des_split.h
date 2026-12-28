@@ -811,8 +811,8 @@ static bool load_factors(int family, std::vector<Factor>& out) {
 
 // The new state of a factor for an event e of its alphabet: the cells MOVE.
 // The cell of a state q' that e enters is the sum of the cells of the states
-// e leads to q' (one cell when e is injective; a converging event, as in the
-// localized controllers, adds them). A state that e neither leaves nor enters
+// e leads to q' (one cell when e is injective; a converging event, as in some
+// reduced supervisors, adds them). A state that e neither leaves nor enters
 // keeps its cell (a self-loop). A state that e leaves and does not enter gets
 // the cell of a state that e enters and does not leave (the way back), both
 // in the order of the states: in the closed loop e happens only at a state
@@ -1900,7 +1900,7 @@ static void stock_one(int where) {               // 0 boot, 1 idle, 2 in a step
     uint64_t t0 = des_micros();
     if (s_stock.empty() || s_stock.back().made == bundle_items()) {
         Bundle b; b.k = s_zk_k; b.z.assign(bundle_items() * CW, 0); b.made = 0;
-#ifndef DES_TEST_NO_FRESH                       // (a test only: the stock as it was before, see scripts/linkability.py)
+#ifndef DES_TEST_NO_FRESH                       // (a test only: the stock as it was before, see scripts/analyze.py reads)
         uint8_t x[SC_BYTES] = {0};
         if (g_fresh(b.k, b.T, x)) { halt("fresh randomness failed (the auditor's key?)"); return; }
         cr_mix(s_zk, b.k, b.T, x);
@@ -1997,7 +1997,7 @@ static void record_step() {
 }
 // A test of what reads of the node's memory between steps can relate: the
 // first 4 bytes of the SHA-256 of every cell, after every step (g_dump, off in
-// a deployment). scripts/linkability.py matches them across steps.
+// a deployment). scripts/analyze.py reads matches them across steps.
 static bool g_dump = false;
 static void dump_cells() {
     DES_LOG("[cells] %u", (unsigned)s_k);

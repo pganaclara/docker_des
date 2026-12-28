@@ -10,14 +10,14 @@
 #   scripts/run-all.sh dualcore        two cores per plant unit (DES_CORES=2, two CPUs per container)
 #   scripts/run-all.sh loss            frame loss (5 and 10 %)
 #   scripts/run-all.sh plan            1000 steps of the planner, the stock topped up between events
-#   scripts/run-all.sh reads           fingerprints of the cells after every step (scripts/linkability.py)
+#   scripts/run-all.sh reads           fingerprints of the cells after every step (scripts/analyze.py reads)
 #   scripts/run-all.sh audit           runs whose every supervisor node is then audited (DES_AUDIT=1)
 #   scripts/run-all.sh cheat           nodes built to deviate at step 3: the audit must find it
 #   scripts/run-all.sh ct2-loc-2+priv ...  these scenarios (options: scripts/run.sh)
 #   REPEAT=3 scripts/run-all.sh fms    every scenario 3 times
 #
 # Writes results/<timestamp>-<group>/: one folder per run (scripts/run.sh), and
-# table.md / table.json over all of them (scripts/table.py).
+# table.md / table.json over all of them (scripts/report.py --table).
 # =============================================================================
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -62,5 +62,5 @@ for ((r = 1; r <= ${REPEAT:-1}; ++r)); do
     done
 done
 rm -f "$dir/.last.out"
-python3 scripts/table.py "$dir"
+python3 scripts/report.py --table "$dir"
 echo "== $fails run(s) with problems; everything in $dir"

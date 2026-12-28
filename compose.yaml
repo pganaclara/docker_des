@@ -5,11 +5,11 @@
 # equivalent of the ESP32 boards on one Wi-Fi access point. They talk UDP only:
 # multicast to 239.192.7.1:5079 (RFC 1112), as the boards do.
 #
-# Normally driven by scripts/run.sh, which picks a scenario file:
+# Normally driven by scripts/run.sh, which picks a scenario (scenarios.conf):
 #   scripts/run.sh fms-lmod-7
 #
 # By hand (start ONLY node0..nodeM, M = DES_SUP_NODES of the scenario):
-#   docker compose --env-file scenarios/ct2-lmod-2.env up node0 node1 node2
+#   DES_PROBLEM=cluster_tool_2 DES_FAMILY=LMOD DES_SUP_NODES=2 docker compose up node0 node1 node2
 #
 # node0 is the plant; node1..node16 are supervisor nodes. Each container mounts
 # only its own identity key (secret "id") and every node's public key ("pubs"),
