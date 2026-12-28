@@ -1,422 +1,293 @@
-# docker_des: supervisores SED homomórficos distribuídos, um container por supervisor
+# docker_des: controle supervisório com estado cifrado, distribuído em containers
 
-O SFM (Sistema Flexível de Manufatura, *FMS* de Queiroz & Cury) que roda em
-duas placas ESP32 no [`esp32_crypto`](https://github.com/pganaclara/esp32_crypto),
-agora em **Docker**: **um container por supervisor**, com os 7 supervisores
-modulares locais do FMS em 7 containers que conversam **só por UDP**.
+O protocolo das duas placas do [PHE-SCT](https://github.com/lacsed/PHE-SCT) —
+supervisor com o estado sempre cifrado em EC-ElGamal, chave dividida entre a
+placa do supervisor e a da planta — levado a **um coordenador e M nós**, um
+container cada, com os **supervisores modulares locais localizados gerados pelo
+UltraDES**: um controlador por supervisor modular local e por componente cujos
+eventos ele controla, instalado no container desse componente, **junto com o
+próprio componente da planta, também cifrado**.
 
-Cada container guarda apenas o estado do seu supervisor, cifrado com
-EC-ElGamal sob a sua própria chave. Os containers coordenam os eventos
-compartilhados com o mesmo protocolo das placas: commit em duas fases para
-eventos controláveis e notificação confiável para os não controláveis, com
-quadros assinados por HMAC-SHA256.
+- **o PHE-SCT atual** (até `8214c5b`): a planta manda o evento a cada nó, cifrado
+  por uma catraca de hash a partir de uma chave efêmera; no evento as células
+  se movem (permutação); uma linha de decisão por evento controlável; os
+  Enc(0) num estoque sorteado no boot; NACK depois de duas vezes o intervalo
+  entre linhas;
+- **todo evento injetivo, como o método exige**: a localização junta estados e
+  faz eventos convergirem (dois estados indo ao mesmo estado com o mesmo
+  evento), o que quebra a permutação. Um filtro (`tools/ultrades/injective.py`) pega o resultado do
+  UltraDES e **separa** estados (nunca junta) até todo evento ser injetivo; a
+  malha fechada é conferida de novo (por módulo e no UltraDES). O passo só move
+  células, sem nenhuma soma homomórfica;
+- **um container por componente da planta** (`DES_PLANTS_IN_NODES=1`): cada
+  componente, cifrado, com os seus controladores; o coordenador (node0) dispara
+  os eventos **controláveis** e cada **não controlável** acontece por um
+  **temporizador** (`DES_UNCTRL_MS`, o tempo da operação) depois do passo que o
+  tornou possível;
+- **a chave das células do nó j dividida entre a planta e o nó j**: nenhum nó
+  decifra sozinho, nem os nós supervisores juntos;
+- **eventos locais**: um nó só fica sabendo dos eventos dos seus controladores;
+- **unidades da planta em paralelo**: uma thread por nó testa as linhas daquele
+  nó (`DES_CORES=2`: duas por nó);
+- **D pré-calculado**: cada célula guarda `W = -k_j U`; o nó não faz nenhuma
+  multiplicação escalar no passo;
+- **registro encadeado a cada passo, assinado a cada K** (`DES_SIGN_EVERY`, 10);
+- **re-randomização** (opcional): com aleatoriedade nova a cada passo, duas leituras
+  da memória inteira de um nó não se casam, fora o passo que já estava no estoque;
+- **trabalho constante** (opcional): as mesmas somas de pontos qualquer que seja
+  o evento;
+- **estoque reposto entre eventos**: execuções sem fim e reinício em segundos;
+- **auditoria**: o `des_audit` refaz cada nó a partir da sua semente e aponta
+  qualquer desvio.
 
-**O motor é o mesmo arquivo das placas, byte a byte** (`engine/`, conferido
-por SHA-256). Só o ponto de entrada é novo (`src/`). Por isso dá para afirmar,
-e verificar, que o container executa **o mesmo sistema** que o hardware.
-
-Os supervisores são os **modulares locais completos** do FMS (família
-`LMOD`), que carregam a planta local e por isso rejeitam eventos não
-controláveis fisicamente impossíveis. Cada decifração leva **69 ms**, como no
-ESP32-S3 (emulado; `DES_EMU_SCALARMUL_MS`).
+O protocolo está em [`docs/arquitetura.md`](docs/arquitetura.md).
 
 ---
 
-## O resultado principal
+## Resultados
 
-### 1. Escala: de 1 a 7 containers
+Tudo em [`docs/resultados/`](docs/resultados/) (186 execuções, uma pasta por
+execução, com os logs; 3 repetições por cenário). **Só docker, nada emulado**:
+máquina virtual com 4 processadores, Docker 29.9, imagem Ubuntu 26.04 com
+mbedTLS 3.6, um processador por container, P-256. Os controladores são os do UltraDES
+depois do **filtro injetivo** (toda transição de evento é uma permutação; déficit 0
+em todos os nós).
 
-`REPEAT=5 scripts/run-all.sh` no WSL 2, 35 execuções, **35/35 PASS**. Tempo
-por passo em ms, média ± intervalo de confiança de 95 % (n = 5):
+### 1. Correção
 
-| containers | supervisores por container | ciclo 1 | aceleração | ciclos 2–5 | aceleração | limite (nó mais carregado) |
+**174 execuções (fora as 6 que trapaceiam de propósito e as 6 do controle `reads-old`), 23 268 passos,
+243 207 decisões de eventos controláveis que a planta podia executar: todas
+iguais às do supervisor de referência em claro**; 93 426 registros conferidos
+pela planta, 10 386 deles assinados. Nas 18 execuções auditadas (ct2, ct3 e FMS,
+com re-randomização, com 10 % de perda e com 1000 eventos) o auditor refez cada
+nó sem achar desvio; nós compilados para trapacear no passo 3 foram apontados no
+passo 3 e na linha certa nas 6 execuções (`*-cheat`).
+
+### 2. Os controladores localizados (UltraDES) e o filtro injetivo
+
+| problema | monolítico | modular local | UltraDES (controladores, estados) | com convergência | filtrados (estados) | tempo (UltraDES + filtro) |
+|---|---:|---:|---:|---:|---:|---:|
+| ct2 | 45 | 10 + 18 | 5, 18 | 2 | 23 | 0,1 s |
+| ct3 | 419 | 10 + 167 | 7, 158 | 5 | 607 | 45,6 s |
+| ct4 | 4 184 | 10 + 1 661 | 9, 7 434 | 7 | 11 534 | 32,8 + 39,9 s |
+| ct5 | 42 964 | 10 + 16 996 | 11, 137 717 | 9 | 152 961 | 254,6 + 1028 s |
+| FMS (SFM) | 45 504 | 7 supervisores, 327 | 16, 106 | 6 | 538 | 129,9 s |
+
+O filtro (`tools/ultrades/injective.py`) parte os estados de cada controlador do
+UltraDES, sem nunca juntar, até todo evento ser injetivo; assim cada
+evento vira uma permutação das células. Completar o evento
+revertendo as suas transições **não** serve aqui: em 143 dos 997 pares controlador/evento
+o evento sai de um estado em que ele mesmo entra, e reverter não dá uma
+permutação. O motor sempre usou outra regra (liga cada estado em que o evento só
+entra a um de que ele só sai), que dá nos 997. Conferido por módulo (todos) e,
+no UltraDES, `minimize(G ‖ controladores)` ≅ `minimize(monolítico)` (ct2, ct3,
+FMS; nos ct4 e ct5 a composição não cabe na memória). **Custo**: nos módulos
+grandes o filtro desfaz boa parte da localização (ct4 e ct5: quase cópias de
+S_j). O ct6 não foi feito (maior S_j com 176 648 estados, acima dos índices de
+16 bits).
+
+### 3. O monolítico contra os localizados
+
+| problema | supervisores | nós | passo | por evento | partida | multiplicações no caminho crítico do passo |
 |---|---|---|---|---|---|---|
-| 1 | S0–S6 | 303,1 ± 1,3 | 1,00× | 240,8 ± 0,2 | 1,00× | 298,0 |
-| 2 | S0–S3 · S4–S6 | 195,2 ± 0,6 | 1,55× | 148,9 ± 0,2 | 1,62× | 164,7 |
-| 3 | S0–S2 · S3–S4 · S5–S6 | 149,2 ± 0,6 | 2,03× | 112,4 ± 0,2 | 2,14× | 123,9 |
-| 4 | S0–S1 · S2–S3 · S4–S5 · S6 | 133,2 ± 0,3 | 2,28× | 93,6 ± 0,3 | 2,57× | 105,1 |
-| 5 | S0–S1 · S2 · S3–S4 · S5 · S6 | 108,2 ± 1,3 | 2,80× | 82,7 ± 0,3 | 2,91× | 76,8 |
-| 6 | S0–S1 · S2 · S3 · S4 · S5 · S6 | 98,8 ± 1,1 | 3,07× | 77,2 ± 0,2 | 3,12× | 65,9 |
-| 7 | um por container | 90,1 ± 1,0 | 3,37× | 61,5 ± 0,3 | 3,92× | 64,3 |
+| ct2 | monolítico | 1 + 1 | 7,9 ms | 8,0 ms | 0,30 s | 7 |
+| ct2 | **localizados** | 1 + 2 | **5,8 ms** | **6,3 ms** | **0,22 s** | 6 |
+| ct3 | monolítico | 1 + 1 | 63,9 ms | 64,0 ms | 1,12 s | 11 |
+| ct3 | **localizados** | 1 + 3 | **10,8 ms** | **11,0 ms** | **0,54 s** | 6 |
+| FMS | **localizados** | 1 + 8 | **29,9 ms** | **31,6 ms** | **1,29 s** | 22 |
 
-- **Cada container a mais reduz o tempo por passo**, e toda a curva é
-  estatisticamente distinguível: os intervalos (≤ 1,3 ms) são bem menores que
-  as diferenças entre configurações vizinhas (≥ 8,7 ms). A variação entre
-  repetições fica abaixo de 1 %.
-- **A aceleração é limitada pelo nó mais carregado.** Os nós só trabalham em
-  paralelo entre dois eventos compartilhados, então a célula nunca é mais
-  rápida que *decifrações do nó mais carregado × 69 ms ÷ 44 passos*. O tempo
-  medido fica 25–33 ms acima desse limite, e essa diferença é o custo de
-  coordenação. De 6 para 7 containers o ganho é pequeno porque o supervisor
-  S5 sozinho concentra 41 das 190 decifrações do ciclo 1.
-- **Reprodutível entre máquinas:** a mesma varredura na nuvem
-  ([`docs/resultados/escala/`](docs/resultados/escala/escala.md)) deu tempos
-  1,2–3,3 % menores e exatamente os mesmos invariantes.
+Na mesma máquina, os localizados são 1,3× (ct2) e 5,8× (ct3) mais rápidos por
+evento que o monolítico. **Com re-randomização**, um evento leva 21,9 ms (ct2),
+365,6 ms (ct3) e 281,2 ms (FMS); quase tudo é o sorteio dos Enc(0) entre eventos.
+Com um controlador por nó, o caminho crítico cai para 3 multiplicações no ct2 e no
+ct3 e 5 no FMS (16 nós).
 
-Análise completa em [`docs/resultados-wsl/20260927-170420-varredura/README.md`](docs/resultados-wsl/20260927-170420-varredura/README.md).
+### 4. Tempo por passo no docker (ms, média ± IC 95 %, 3 execuções)
 
-### 2. Equivalência com as placas ESP32
+| problema | supervisores | nós | linhas | passo | por evento |
+|---|---|---|---|---|---|
+| ct2 | monolítico | 1 | 7 | 7,9 ± 1,7 | 8,0 |
+| ct2 | modular local | 2 | 10 | 6,7 ± 2,0 | 6,8 |
+| ct2 | **localizado** | 2 | 9 | **5,8 ± 1,5** | 6,3 |
+| ct2 | localizado, re-rand. + trabalho constante | 2 | 9 | 6,5 ± 0,8 | 21,9 |
+| ct3 | monolítico | 1 | 11 | 63,9 ± 4,0 | 64,0 |
+| ct3 | modular local | 2 | 14 | 28,8 ± 2,0 | 29,0 |
+| ct3 | **localizado** | 3 | 13 | **10,8 ± 4,3** | 11,0 |
+| ct3 | localizado, re-rand. + trabalho constante | 3 | 13 | 48,9 ± 5,2 | 365,6 |
+| FMS | modular local | 7 | 52 | 45,5 ± 1,3 | 45,9 |
+| FMS | **localizado** | 8 | 39 | **29,9 ± 5,5** | 31,6 |
+| FMS | localizado, re-rand. + trabalho constante | 8 | 39 | 62,6 ± 14,8 | 281,2 |
 
-Em todas as 35 execuções, cada configuração repetiu exatamente o mesmo
-resultado lógico, e com 2 containers ele coincide com o das placas:
+O "por evento" inclui o tempo entre os passos e, com re-randomização, a reposição
+do estoque de Enc(0).
 
-| o que se verifica | ESP32-S3 | containers | |
+| localizados (ms por passo) | ct2 | ct3 | FMS |
 |---|---|---|---|
-| impressão digital da configuração, FMS em 2 nós | `edbd7971` | `edbd7971` | ✅ |
-| decifrações por nó, 2 nós, 5 ciclos | 405 + 393 | 405 + 393 | ✅ |
-| decifrações por nó, 2 nós, ciclo 1 | 85 + 105 | 85 + 105 | ✅ |
-| decifrações no ciclo 1, 1 nó (placa única) | 190 | 190 | ✅ |
-| decifrações da célula, qualquer número de nós | — | 798 (190 no ciclo 1) | ✅ |
-| passos executados | 220/220 | 220/220 em todas as configurações | ✅ |
-| bits homomórficos × oráculo em texto claro, em todo nó | PASS | PASS | ✅ |
+| 1 nó | 6,1 ± 0,3 | 18,7 ± 2,2 | 39,2 ± 0,6 |
+| por agente (2, 3, 8 nós) | 5,5 ± 1,2 | 9,5 ± 0,3 | 29,0 ± 1,5 |
+| um por nó (5, 7, 16 nós) | 6,6 ± 1,9 | 10,5 ± 1,1 | 32,9 ± 0,6 |
+| por agente, **duas threads por unidade** (`*-dc`) | 3,9 ± 0,3 | 9,2 ± 0,1 | 21,9 ± 0,8 |
+| um por nó, duas threads por unidade | 4,5 ± 0,5 | 9,4 ± 0,4 | 22,8 ± 1,3 |
+| todo evento para todo nó (`*-all`) | 5,7 ± 0,2 | 9,5 ± 0,8 | 28,6 ± 0,1 |
+| só as linhas alteradas (`*-chg`) | 3,3 ± 0,1 | 8,3 ± 0,4 | 13,9 ± 0,7 |
 
-A mesma impressão digital e as mesmas contagens de decifração, na unidade,
-são a evidência de que se trata do mesmo sistema: a contagem é função
-determinística do supervisor, do roteiro e do padrão de textos cifrados, e o
-modelo estático do `esp32_crypto` previu o hardware passo a passo com ela.
-Argumento completo em [`docs/arquitetura.md`](docs/arquitetura.md) §5.
+- Por evento, o localizado filtrado leva 62 % (ct3) e 31 % (FMS) menos que os
+  modulares locais; no ct2 a diferença está dentro dos intervalos de confiança.
+- Distribuir ajuda onde os controladores são grandes (ct3: 18,7 ms em 1 nó, 9,5 em
+  3; FMS: 39,2 em 1, 29,0 em 8); mas até 17 containers dividem 4 processadores, e
+  um controlador por nó não encurta mais o passo, embora as multiplicações no
+  caminho crítico caiam (seção 3).
+- Re-randomizar custa, no passo, ~0,13 ms por célula: +1 ms no ct2, +38 ms no ct3 e
+  +33 ms no FMS, cujos nós têm até 305 e 190 células (o que o filtro deixou).
+- Duas threads por unidade: −29 % (ct2), −24 % (FMS), quase nada no ct3.
+- Linhas alteradas: até −52 %, mas a contagem de quadros revela à rede quais nós
+  o evento tocou.
 
-**Para citar:** *com o custo de decifração do ESP32-S3 emulado, distribuir os
-7 supervisores modulares locais do FMS em 7 containers reduz o tempo por passo
-de 303,1 ± 1,3 ms para 90,1 ± 1,0 ms (3,37×; IC 95 %, n = 5), com aceleração
-limitada pelo supervisor mais carregado.*
+### 5. Planta cifrada no container de cada componente, com temporizadores
 
-### 3. Experimentos anteriores
+Grupo `plants`: um container por componente da planta, com o seu modelo cifrado e
+os seus controladores filtrados; o coordenador dispara os controláveis e um
+temporizador dispara cada não controlável depois que as linhas cifradas dizem que
+ficou possível (3 execuções; atrasado = os nós ainda estavam num evento anterior).
 
-Antes de fixar a varredura, outros cenários foram testados e depois retirados
-do repositório; código e resultados estão no
-[commit `b7f013b`](https://github.com/pganaclara/docker_des/tree/b7f013bcc9bb1502148459f825c7523ec3ce0775/docs). O que eles mostraram:
+| problema | nós | células | passo (ms) | partida | temporizador | atrasados | atraso máx. |
+|---|---|---|---|---|---|---|---|
+| ct2 | 4 | 34 | 9,9 ± 0,7 | 2,4 s | 200 ms | 0 de 300 | – |
+| ct3 | 6 | 624 | 19,0 ± 4,2 | 3,1 s | 200 ms | 8 de 297 | 7 ms |
+| ct4 | 8 | 11 557 | 146,2 ± 17,4 | 5,9 s | 500 ms | 91 de 297 | 112 ms |
+| ct5 | 10 | 152 990 | 1 582 ± 124 | 33,6 s | 5 s | 47 de 148 | 644 ms |
+| FMS | 8 | 562 | 47,7 ± 1,3 | 8,1 s | 200 ms | 73 de 285 | 69 ms |
 
-- **Sem a emulação, distribuir atrasa.** Na velocidade de um PC a decifração
-  custa ≈ 0,55 ms, a coordenação domina (88 % do passo) e 1 → 7 nós vai de
-  2,4 para 4,7 ms/passo. No ESP32, onde a decifração custa 69–100 ms,
-  distribuir acelera. Foi isso que motivou tornar a emulação o padrão.
-- **Distribuir não soma trabalho criptográfico:** 798 decifrações com 1, 2 ou 7
-  nós, com ou sem perda de quadros.
-- **Os *timeouts* do protocolo estão calibrados para o ESP32:** com 5 % de
-  perda, 511 ms/passo com *timeouts* de 1,5 s e 85 ms com 100 ms, sem mudar o
-  resultado.
-- **Sob perda pesada a segurança se mantém:** SAFE HALT quando a perda acerta
-  depois do ponto de commit (2 nós, 30 %), passos pulados quando acerta antes
-  (7 nós, 40 %).
-- **Transporte unicast e rede com `netem`** (atraso de Wi-Fi) deram os mesmos
-  resultados lógicos.
-- **Verificação contra o supervisor monolítico** (`extended_small_factory`):
-  PASS.
+Todas as decisões certas, inclusive as da planta, tiradas só dos modelos
+cifrados. O ct4 e o ct5 mostram o custo do filtro: cada nó guarda quase um
+supervisor modular local inteiro.
 
-Detalhes e ressalvas em [`docs/arquitetura.md`](docs/arquitetura.md) §6–§8.
-A revisão de literatura, com como isso costuma ser feito, a lacuna e onde cada
-afirmação se apoia, está em [`docs/literatura.md`](docs/literatura.md).
+### 6. Perda, execuções longas, reinício
+
+- **Perda de 5 % e 10 % dos quadros**: todas as decisões certas, ao custo de
+  *timeouts* (passo médio de 0,29 a 1,73 s).
+- **1000 eventos do planejador** (12 execuções, estoque de 1 passo com
+  re-randomização): os 3 715 653 Enc(0) depois do boot foram sorteados **entre
+  eventos, nenhum durante um passo** — a execução não tem fim; 101 343 decisões
+  conferidas. Por evento, com re-randomização: 21,2, 353,3 e 267,0 ms, dos quais
+  6,2, 45,6 e 58,0 ms são o passo. O resto é a reposição: (linhas + células do maior
+  nó) × ~1 ms, que o modelo prevê em 16,5, 308 e 213 ms e se mediu em 15,0, 307,7 e
+  209,0 ms.
+- **Partida**: o maior nó tem 13 / 305 / 190 células (contra 45 / 419 / 45 504 do
+  monolítico); levou 0,22 / 0,54 / 1,29 s no docker.
+
+### 7. O que vaza
+
+- **Uma leitura de um nó** ([`docs/exposicao.md`](docs/exposicao.md)): o nó com
+  mais estados guarda 29 % (ct2), 73 % (ct3) e 58 % (FMS, dos modulares locais)
+  dos estados (antes do filtro: 20 %, 19 %, 10 %); com um componente por nó, 37 %
+  no ct3. No monolítico em um nó, 100 % e todos os eventos.
+- **Duas leituras** (`scripts/linkability.py`, grupos `reads` e `reads-old`): um
+  programa faz o papel de quem lê a memória **inteira** de um nó (células, estoque e
+  a chave `z`) e conhece todos os eventos seguintes, e tenta prever as células dos
+  passos seguintes. Sem re-randomização prevê 100 %, sempre. Com os Enc(0) derivados
+  só de uma catraca de hash (até o protocolo 10) também: 100 %. **Com aleatoriedade
+  nova a cada passo (protocolo 11), prevê o passo que já está no estoque e 0 % dos
+  seguintes**, em todos os nós. Continua valendo: leituras a cada passo, ou leitura
+  contínua, seguem o estado do nó.
+- **Tempo** (`scripts/timing.py`): o espalhamento entre eventos do tempo da
+  última linha de cada nó é 1,0 a 3,5 vezes o desvio-padrão dentro de um evento
+  (0,5 a 22 ms): quem mede muitos passos ainda pode separar alguns eventos. O
+  trabalho constante não o elimina.
 
 ---
 
 ## Início rápido (Windows + WSL 2)
 
-**1. Clone dentro do WSL**, no sistema de arquivos Linux (`~/`), não em `/mnt/c`:
-
 ```bash
 cd ~
 git clone https://github.com/pganaclara/docker_des.git
 cd docker_des
+bash scripts/install-docker-wsl.sh     # Docker Engine no WSL, se ainda não tiver
+scripts/run-all.sh                     # a suíte básica: ct2, ct3, FMS
 ```
 
-**2. Instale o Docker Engine no WSL** (Ubuntu). O script segue o procedimento
-oficial da Docker, liga o systemd no WSL se precisar e confere tudo no fim:
+`run-all.sh` cria as chaves de identidade (`scripts/make_keys.py` → `secrets/`),
+constrói a imagem e roda cada cenário; tudo fica em `results/<data>-<grupo>/`,
+com `tabela.md` no fim.
 
 ```bash
-bash scripts/install-docker-wsl.sh
-```
-
-Se ele ligar o systemd, vai pedir para reiniciar o WSL uma vez (no PowerShell:
-`wsl --shutdown`) e rodar o script de novo. No fim, abra um terminal novo
-(para o grupo `docker` valer) e teste com `docker run --rm hello-world`.
-
-> Prefere o Docker Desktop? Também funciona: instale-o no Windows com a
-> integração WSL 2 ligada e **não** rode o script acima. Não instale os dois.
-
-**3. Rode a varredura de 1 a 7 containers:**
-
-```bash
-scripts/run-all.sh
-```
-
-O script cria a chave da célula se ela não existir (`secrets/des_auth_key`),
-compila uma imagem para cada número de containers e roda o FMS com 1, 2, 3,
-4, 5, 6 e 7 containers, um cenário depois do outro. **Cada decifração leva
-69 ms, como no ESP32-S3.** No fim imprime o veredito de cada configuração e a
-tabela de escala (tempo por passo, aceleração sobre 1 container e o limite
-imposto pelo nó mais carregado). Leva uns 8 minutos. Tudo fica em
-`results/<data>-varredura/`, incluindo `escala.md`.
-
-Variações:
-
-```bash
-REPEAT=5 scripts/run-all.sh          # 5 vezes cada configuração (média ± desvio)
-scripts/run-all.sh 1 2 7             # só algumas configurações
-scripts/run-all.sh s5                # partição com S5 isolado × blocos, de 1 a 7
-scripts/run-all.sh sobrecarga        # sobrecarga do container: ponte × host × nativo
-scripts/run-all.sh perda             # robustez a perda de quadros (2 e 7 nós)
-python3 scripts/latency.py results/<data>-varredura   # percentis de latência por passo
-scripts/run.sh scenarios/fms-7.env   # uma configuração, com os logs ao vivo
+scripts/run-all.sh plants        # um container por componente da planta, temporizadores
+scripts/run-all.sh options       # linhas alteradas; eventos para todos
+scripts/run-all.sh scale         # os localizados em 1 a 16 nós
+scripts/run-all.sh dualcore      # duas threads por unidade da planta
+scripts/run-all.sh loss          # perda de quadros
+scripts/run-all.sh plan          # 1000 eventos do planejador, estoque reposto
+scripts/run-all.sh reads         # quem lê a memória inteira prevê as células seguintes?
+scripts/run-all.sh reads-old     # o mesmo sem a aleatoriedade nova (controle)
+scripts/run-all.sh audit         # cada nó auditado depois
+scripts/run-all.sh cheat         # nós que trapaceiam no passo 3: a auditoria acha
+REPEAT=3 scripts/run-all.sh base # cada cenário 3 vezes
+scripts/run.sh scenarios/fms-loc-8.env                 # um cenário, com os logs ao vivo
+python3 scripts/linkability.py results/<data>-reads    # duas leituras
+python3 scripts/timing.py results/<data>-base loc      # o tempo por evento
+python3 scripts/exposure.py                            # o que um nó expõe
+tools/ultrades/run.sh                                  # refaz os localizados com o UltraDES
 ```
 
 ---
 
 ## Cenários
 
-Um por número de containers, `scenarios/fms-1.env` a `scenarios/fms-7.env`. O
-motor distribui os 7 supervisores do FMS em blocos contíguos:
-
-| cenário | supervisores por container | observação |
-|---|---|---|
-| `fms-1` | S0–S6 | equivalente da placa única |
-| `fms-2` | S0–S3 · S4–S6 | mesma partição das 2 placas ESP32: tem de reproduzir `edbd7971` e 405 + 393 decifrações |
-| `fms-3` | S0–S2 · S3–S4 · S5–S6 | |
-| `fms-4` | S0–S1 · S2–S3 · S4–S5 · S6 | |
-| `fms-5` | S0–S1 · S2 · S3–S4 · S5 · S6 | |
-| `fms-6` | S0–S1 · S2 · S3 · S4 · S5 · S6 | |
-| `fms-7` | um supervisor por container | |
-
-Em todos, o resumo confere sozinho os invariantes (`EXPECT_*`): 798
-decifrações (190 no ciclo 1), oráculo PASS em todo nó e nenhum passo pulado.
-
-### Latência por passo (percentis)
-
-`scripts/latency.py` (chamado no fim do `run-all.sh`) gera `latencia.md` e
-`latencia.csv` com p50/p90/p95/p99/máx de:
-- **decisão** no nó dono de cada evento (passo homomórfico + espera pelos
-  pares), separada em local, 2PC e NOTIFY;
-- **aplicação** nos participantes de cada evento compartilhado;
-- **intervalo da célula**: tempo entre a conclusão de um passo e a do
-  seguinte, em qualquer nó, no relógio comum. Vem dos logs com carimbo de
-  tempo do Docker (`nodeK.ts.log`), que o `run.sh` passou a salvar.
-
-Na varredura de 1 a 7 com 5 repetições e `.ts.log`
-([`docs/resultados-wsl/20260927-210233-varredura`](docs/resultados-wsl/20260927-210233-varredura/README.md),
-35/35 PASS), ciclos 2–5:
-
-| containers | 2PC no dono p50 / p99 | intervalo da célula média / p99 / máx | ms/passo (escala) |
-|---|---|---|---|
-| 1 | — | 237,1 / 490,7 / 497,9 | 241,5 |
-| 2 | 284,6 / 287,2 | 151,7 / 288,3 / 289,3 | 149,2 |
-| 3 | 213,8 / 216,9 | 110,7 / 289,1 / 292,8 | 112,3 |
-| 4 | 145,3 / 147,4 | 96,1 / 151,4 / 152,8 | 93,8 |
-| 5 | 145,1 / 147,3 | 83,1 / 151,3 / 152,8 | 82,8 |
-| 6 | 144,8 / 147,6 | 77,2 / 150,9 / 152,9 | 77,2 |
-| 7 | 75,8 / 77,9 | 62,1 / 82,1 / 83,8 | 61,3 |
-
-- A latência de um evento vem em degraus de uma decifração (≈ 69 ms): o 2PC
-  no dono custa 4, 3, 2 e 1 decifrações com 2, 3, 4–6 e 7 containers. A rede
-  soma ~6 ms. O *jitter* é pequeno: p99 − p50 ≤ 3,1 ms no 2PC e no NOTIFY.
-- A média do intervalo da célula confere com o tempo por passo da escala
-  (diferença ≤ 4,4 ms), medido por outro caminho. **O pior caso cai mais que a
-  média:** o máximo vai de 498 ms (1 container) a 84 ms (7), 5,9×, contra 3,9×
-  na média.
-- No WSL o relógio do host salta ~12 s de vez em quando (sincronização com o
-  Windows), e isso corrompe os carimbos do Docker. O `latency.py` detecta e
-  descarta essas amostras conferindo com o relógio do motor. Detalhes no
-  README da pasta.
-
-### Partição alternativa: S5 isolado
-
-`scenarios/fms-2-s5.env` a `fms-6-s5.env` põem o supervisor S5 (o mais
-carregado no ciclo 1) sozinho num container, e os outros 6 nos demais,
-minimizando a carga do container mais carregado (`DES_SUP_NODE_MAP`).
-`scripts/run-all.sh s5` roda as duas partições lado a lado e a tabela de
-escala ganha uma comparação. Com 5 repetições no WSL (60 execuções, 60/60
-PASS): isolar o S5 só compensa nas duas fases com **4 containers** (−11,6 %
-no ciclo 1, −6,8 % nos seguintes); com 2 é bem pior (+23 % e +39 %); com 3 e
-6 o ciclo 1 melhora pouco e os seguintes não; com 5 não há diferença no
-ciclo 1. Não existe partição melhor para todo número de containers.
-Detalhes em [`docs/resultados-wsl/20260927-200439-varredura/`](docs/resultados-wsl/20260927-200439-varredura/README.md) (com IC 95 % das diferenças) e na primeira execução, [`docs/resultados/escala-s5/`](docs/resultados/escala-s5/README.md).
-
-### Sobrecarga do container: ponte × host × nativo
-
-A literatura de PLC virtual pergunta quanto o container custa em relação a
-rodar direto na máquina (`docs/literatura.md`, [3] e [12]).
-`scripts/run-all.sh sobrecarga` roda a mesma célula com 1, 2, 4 e 7 nós em três lugares:
-
-| modo | cenário | onde os nós rodam |
-|---|---|---|
-| ponte | `fms-N-ponte` | um container por nó na rede *bridge* `cell` (como a varredura principal) |
-| host | `fms-N-host` | um container por nó na pilha de rede do host (`compose.host.yaml`): sem veth nem bridge |
-| nativo | `fms-N-nativo` | sem Docker na execução: os binários saem da imagem e rodam como processos comuns |
-
-Os três modos usam **os mesmos binários** (uma imagem por N, estáticos para
-rodar fora do container, com `-DDES_MCAST_LOOP=1` porque no host e no nativo
-todos os nós ficam numa interface só). Portanto, só muda onde eles rodam. O
-`scripts/overhead.py` gera `sobrecarga.md` com:
-- o tempo por passo em cada modo;
-- a diferença para a ponte, com IC 95 % de Welch;
-- a parte da rede: RTT de aplicação e espera pelos pares no 2PC e no NOTIFY.
-
-No modo nativo não há `nodeK.ts.log` (não há Docker para carimbar) nem o
-limite de 1 CPU por nó (`DES_CPUS`). Como a decifração emulada é espera, e não
-cálculo, o limite de CPU pesa pouco.
-
-**Resultado** (WSL, 5 repetições, 55/55 PASS,
-[`docs/resultados-wsl/20260928-002448-varredura`](docs/resultados-wsl/20260928-002448-varredura/README.md)):
-o container **não tem custo mensurável**. Com 1, 2, 4 e 7 nós, os três modos
-dão o mesmo tempo por passo; por exemplo, 7 nós nos ciclos 2–5: ponte
-61,1 ± 0,6, host 61,0 ± 0,6, nativo 60,9 ± 0,6 ms. Todos os 14 IC 95 % das
-diferenças contêm o zero. Com 95 % de confiança, a sobrecarga fica abaixo de
-1,6 % nos ciclos 2–5 e de 2,1 % no ciclo 1. O RTT de aplicação e a espera
-pelos pares também são iguais nos três modos: o que custa na rede é o laço
-do motor, não a bridge.
-
-### Robustez a perda de quadros
-
-`scripts/run-all.sh perda` roda a célula com perda de quadros injetada pelo
-próprio motor (`DES_SIMULATE_LOSS_PCT`). Cada nó descarta P % do que recebe
-depois da autenticação, então quem enviou precisa retransmitir de verdade. Os
-cenários:
-- `fms-2-perda{1,5,10,20,30}`: 2 nós, a partição das placas;
-- `fms-7-perda{1,5,10}`: 7 nós.
-
-A decifração continua emulada a 69 ms, e os *timeouts* do motor (1,5 s) são
-os do ESP32. O sorteio é novo a cada execução e em cada nó; a semente fica no
-log e `DES_LOSS_SEED` a fixa.
-
-Com perda, o desfecho é aleatório. Pode ser:
-- **completa**: os 220 passos;
-- **SAFE HALT**: um COMMIT esgotou as retransmissões e a célula parou;
-- **incompleta**: passos pulados, quando o dono desistiu antes do commit e
-  nada foi aplicado.
-
-O que não pode acontecer é **divergência**. O `summarize.py` confere em toda
-execução (com ou sem perda) que cada par de nós executou os eventos
-compartilhados que tem em comum na mesma ordem e o mesmo número de vezes.
-Depois de um SAFE HALT, um dos dois pode estar no máximo um commit à frente,
-que é o evento em voo que a parada protege. O `scripts/loss.py` gera
-`perda.md` com os desfechos, os passos executados, as retransmissões e essas
-verificações.
-
-**Resultado** (WSL, 5 repetições, 40/40 PASS,
-[`docs/resultados-wsl/20260928-085743-varredura`](docs/resultados-wsl/20260928-085743-varredura/README.md)):
-- **Segurança:** nenhuma divergência em 40 execuções, e oráculo PASS em
-  todas.
-- **2 nós:** completa até 20 % de perda. Com 30 %, 4 de 5 execuções param em
-  SAFE HALT, sempre com um único commit em voo.
-- **7 nós:** completa até 5 %. Com 10 % não há parada, mas o dono desiste do
-  2PC *antes* do commit e 36–97 passos são pulados sem aplicar nada.
-- **Tempo:** cada retransmissão custa um *timeout* de 1,5 s. Com 7 nós a
-  célula é bem mais sensível: 1 % de perda já triplica o tempo por passo
-  (61 → 201 ms), porque cada 2PC depende de 12 quadros em vez de 2.
-
-O resultado da varredura está na seção "O resultado principal", acima.
-
----
-
-## O que sai de uma execução
-
-```
-results/20260927-150102-fms-7/
-├── node1.log … node7.log   log completo de cada container
-├── node1.exit …            código de saída (0 ok, 1 pulos/oráculo, 2 SAFE HALT, 3 config, 4 watchdog)
-├── scenario.env            o cenário usado
-├── BUILD_INFO, image.id    versões dentro da imagem (mbedTLS, g++, parâmetros)
-├── summary.md              tabela por nó + verificações
-└── summary.json            o mesmo, para análise
-```
-
-Cada nó imprime por último uma linha `@@RESULT {json}` com seus contadores:
-quadros, retransmissões, pulos, oráculo, fim de cada ciclo etc.
-
----
+| cenário | o que é |
+|---|---|
+| `{ct2,ct3,ct4,fms}-loc-pl-*` (e `ct5-loc-pl-10`) | **um container por componente da planta**, com ele (cifrado) e os seus controladores; planejador de 200 eventos, temporizador dos não controláveis |
+| `{ct2,ct3}-mono-1` | o monolítico num nó |
+| `ct2-lmod-2`, `ct3-lmod-2`, `fms-lmod-7` | os modulares locais, um por nó |
+| `ct2-loc-2`, `ct3-loc-3`, `fms-loc-8` | os localizados, um nó por cluster / máquina |
+| `*-priv` | com re-randomização e trabalho constante |
+| `*-chg`, `*-all` | linhas alteradas; todo evento para todo nó |
+| `ct2-loc-{1,5}`, `ct3-loc-{1,7}`, `fms-loc-{1,2,4,16}` | os localizados em mais ou menos nós |
+| `*-dc` | duas threads por unidade da planta, dois processadores por container |
+| `loss*-*` | perda de quadros |
+| `plan-*` | 1000 eventos do planejador; estoque de 1 passo com re-randomização (20 no monolítico) |
+| `reads-*` | impressões das células depois de cada passo |
 
 ## Parâmetros
 
-No arquivo de cenário (ou no ambiente):
-
 | variável | padrão | o que faz |
 |---|---|---|
-| `DES_PROBLEM` | `fms` | o problema (só o cabeçalho do FMS está em `engine/`) |
-| `DES_NUM_NODES` | `7` | número de containers (1–7 com a `compose.yaml` atual) |
-| `DES_FAMILY` | `LMOD` | `LMOD`, modular local completo (carrega a planta). O motor também aceita `LMOD_RED` (reduzida), que **não** é usada aqui porque não carrega a planta e pode aceitar um evento impossível |
-| `DES_ROUNDS` | `5` | ciclos de produção |
-| `DES_WORK_MS` | `0` | tempo de máquina simulado antes de cada evento não controlável |
-| `DES_EXTRA_FLAGS` | vazio | qualquer macro do motor, ex. `-DDES_SIMULATE_LOSS_PCT=5`, `"-DDES_SUP_NODE_MAP={1,1,2,2,3,3,4}"`, `-DDES_CONTROLLABLE_MASK=...` |
-| `DES_EMU_SCALARMUL_MS` | `69` | custo emulado de uma decifração, em ms (ESP32-S3). `0` desliga e roda na velocidade do PC; só muda o tempo, não a lógica |
-| `DES_SKIP_BUILD` | `0` | `1` reaproveita a imagem já compilada (sem internet) |
-| `DES_CPUS` | `1.0` | CPUs por container |
-| `DES_MODE` | `bridge` | onde os nós rodam: `bridge`/`ponte` (containers na rede `cell`), `host` (containers na rede do host) ou `nativo` (processos, sem Docker) |
-| `DES_LINGER_MS` | `10000` | quanto o nó ainda atende os pares depois de terminar |
-| `DES_RUN_TIMEOUT_S` | `900` | *watchdog* da execução |
-| `UBUNTU_IMAGE` | `ubuntu:26.04` | imagem base (ver "Problemas comuns") |
-| `DES_BUILD_NETWORK` | `default` | `host` se o `apt` do build precisa de um proxy em `127.0.0.1` |
-
----
+| `DES_PROBLEM` | `cluster_tool_2` | o cabeçalho (`engine/supervisor_data_<problema>.h`) |
+| `DES_FAMILY` | `LMOD` | `MONO`, `LMOD`, `LMOD_RED` ou `LOC` (localizados) |
+| `DES_SUP_NODES` | `2` | M, o número de nós supervisores (1–16) |
+| `DES_NODE_MAP` | por agente / blocos | o nó de cada fator, ex. `1,1,2,2,3` |
+| `DES_STEPS`, `DES_SEED` | `0`, `1` | `0`: o traço do cabeçalho; N: o planejador sorteia N eventos |
+| `DES_POOL_STEPS` | `0` | passos de Enc(0) sorteados no boot (0 = a execução toda; com re-randomização, 1); depois, reposto entre eventos |
+| `DES_RERAND` | `0` | `1`: toda célula re-randomizada a cada passo |
+| `DES_CONSTWORK` | `0` | `1`: as mesmas somas de pontos a cada passo |
+| `DES_CHANGED_ROWS` | `0` | `1`: só as linhas dos controladores que o evento moveu |
+| `DES_LOCAL_EVENTS` | `1` | `0`: todo nó recebe todo evento |
+| `DES_SIGN_EVERY` | `10` | o registro é assinado a cada K passos (e no boot e no último) |
+| `DES_CORES` | `1` | `2`: duas threads por unidade da planta |
+| `DES_CPUS` | `1` | processadores por container |
+| `DES_LOSS_PCT` | `0` | porcentagem dos quadros recebidos descartada |
+| `DES_AUDIT` | `0` | `1`: a planta grava a transcrição e o `des_audit` confere cada nó |
+| `DES_DUMP` | `0` | `1`: cada nó imprime uma impressão das suas células (teste de leituras) |
+| `DES_PLANTS_IN_NODES` | `0` | `1`: cada componente da planta, cifrado, no nó dos seus controladores; o node0 vira coordenador |
+| `DES_UNCTRL_MS` | `0` | > 0: o coordenador dispara só os controláveis; um não controlável acontece tantos ms depois do passo que o tornou possível |
 
 ## Estrutura
 
 ```
 docker_des/
-├── engine/                 motor do ESP32, cópia fiel (SHA256SUMS, UPSTREAM.md)
-├── src/
-│   └── des_container_main.cpp   ponto de entrada do container
-├── docker/entrypoint.sh    escolhe o binário do nó
-├── Dockerfile              build (um binário por nó) + imagem final
-├── compose.yaml            node1..node7 numa rede bridge "cell"
-├── compose.host.yaml       os mesmos nós na rede do host (teste de sobrecarga)
-├── scenarios/*.env         fms-1..7 (blocos), fms-2..6-s5 (S5 isolado),
-│                           fms-N-{ponte,host,nativo} (sobrecarga, N = 1, 2, 4, 7),
-│                           fms-2-perda1..30 e fms-7-perda1..10 (perda)
-├── scripts/
-│   ├── install-docker-wsl.sh    instala Docker Engine no WSL 2
-│   ├── gen-key.sh               cria a chave da célula (Docker secret)
-│   ├── run.sh                   roda um cenário e resume
-│   ├── run-all.sh               varredura de 1 a 7 containers (e as séries s5, sobrecarga, perda)
-│   ├── scaling.py               tabela de escala da varredura
-│   ├── latency.py               percentis de latência por passo
-│   ├── overhead.py              tabela ponte × host × nativo (sobrecarga)
-│   ├── loss.py                  desfechos e segurança sob perda de quadros
-│   ├── summarize.py             tabela + verificações a partir dos logs
-│   └── sync-engine.sh           atualiza engine/ a partir do esp32_crypto
-└── docs/
-    ├── arquitetura.md      ESP32 → container, por que C++, prova de equivalência, achados
-    ├── literatura.md       revisão de literatura com referências conferidas
-    ├── roteiro-dissertacao.md  roteiro de capítulos, com fontes e figuras de cada um
-    ├── resultados/escala/  varredura de referência na nuvem (1 a 7 containers)
-    ├── resultados/escala-s5/  S5 isolado × blocos (nuvem, n = 1)
-    └── resultados-wsl/     varreduras no WSL (a com 5 repetições é o resultado principal)
+├── engine/      des_split.h (o protocolo), des_transport.h, os cabeçalhos dos supervisores
+│                e os supervisor_loc_*.h gerados; UPSTREAM.md diz de onde vem cada um
+├── tools/       ultrades/ (run.sh, localize.py, injective.py, models.py, make_header.py: localização
+│                no UltraDES, filtro injetivo, verificação; o notebook do PHE-SCT),
+│                check/ (conferência independente em Python puro)
+├── src/         des_container_main.cpp (um nó), des_audit.cpp (o auditor)
+├── scenarios/   os cenários
+├── scripts/     run.sh, run-all.sh, summarize.py, table.py, linkability.py, timing.py,
+│                exposure.py, make_keys.py, install-docker-wsl.sh
+└── docs/        arquitetura.md, exposicao.md, literatura.md, resultados/
 ```
 
----
+## Versões anteriores
 
-## Por que C++?
-
-Porque o motor já é C++17 e roda sem alteração nos dois lados. Reescrever em
-outra linguagem criaria uma segunda implementação a ser validada do zero, e o
-"mesmo sistema" viraria "um sistema parecido". O container também usa a mesma
-biblioteca criptográfica das placas (mbedTLS, ramo LTS 3.6). A comparação com
-Rust, Go, Python e C está em [`docs/arquitetura.md`](docs/arquitetura.md) §4.
-
----
-
-## Problemas comuns
-
-| sintoma | causa e solução |
-|---|---|
-| `429 Too Many Requests` ao baixar `ubuntu:26.04` | limite de pulls anônimos do Docker Hub. Faça `docker login` ou use um espelho: `UBUNTU_IMAGE=mirror.gcr.io/library/ubuntu:26.04 scripts/run.sh ...` |
-| `apt-get` falha no build atrás de proxy corporativo | `DES_BUILD_NETWORK=host` e configure o proxy do Docker (`~/.docker/config.json`, seção `proxies`) |
-| nós esperando para sempre `waiting for N peer(s)` | multicast bloqueado na rede Docker (acontece em redes *overlay*/Kubernetes; na *bridge* local funciona) |
-| `this image has no binary for node K` | a imagem foi compilada para menos nós; confira `DES_NUM_NODES` no cenário |
-| `[key] cannot open /run/secrets/des_auth_key` | rode `scripts/gen-key.sh` |
-| lentidão ou permissões estranhas | o repositório está em `/mnt/c/...`; clone em `~/` dentro do WSL |
-
----
-
-## Relação com o `esp32_crypto`
-
-| | `esp32_crypto` | `docker_des` |
-|---|---|---|
-| motor (`des_generic.h`, `des_transport.h`) | original | cópia fiel, commit `bf0efe6` |
-| supervisores | `supervisor_data_*.h`, gerados pelo notebook UltraDES | `supervisor_data_fms.h`, cópia fiel |
-| plataforma | ESP32-S3, Wi-Fi | containers Linux, rede Docker |
-| nós | 2 placas | 1 a 7 containers (7 = um por supervisor do FMS) |
-| custo de uma decifração | 69 ms (medido) | 69 ms (emulado) |
-| criptografia validada em Linux | com *test double* | com **mbedTLS 3.6.5 real** |
-
-Os dois podem até formar uma célula mista: um ESP32 e containers com a mesma
-chave e a mesma configuração são pares no mesmo grupo multicast (rede
-`macvlan`; ver [`docs/arquitetura.md`](docs/arquitetura.md) §9).
+O histórico tem o motor `des_distributed` do `esp32_crypto` usado na dissertação,
+até o commit `c35c80c`.

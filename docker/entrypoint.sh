@@ -1,28 +1,25 @@
 #!/bin/sh
 # =============================================================================
-# des-entrypoint — start one supervisor node inside its container
+# des-entrypoint — start one node of des_split inside its container
 # =============================================================================
-#   des-entrypoint <node-id>        (compose passes it as `command`)
+#   des-entrypoint <node>        (compose passes it as `command`; 0 = the plant)
 #
-# Picks the binary compiled for that node id (the engine's routing tables are
-# compile-time, so the image carries one binary per node) and execs it, so the
-# node replaces the shell and receives docker's SIGTERM. The image runs as the
-# unprivileged user `des` (Dockerfile).
+# Picks the binary of the problem ($DES_PROBLEM, one binary per supervisor
+# header) and execs it, so the node replaces the shell and receives docker's
+# SIGTERM. The image runs as the unprivileged user `des` (Dockerfile).
 # =============================================================================
 set -eu
 
-id="${1:-${DES_NODE_ID:-}}"
-if [ -z "$id" ]; then
-    echo "usage: des-entrypoint <node-id>" >&2
+node="${1:-${DES_NODE:-}}"
+problem="${DES_PROBLEM:-cluster_tool_2}"
+if [ -z "$node" ]; then
+    echo "usage: des-entrypoint <node>" >&2
     exit 3
 fi
-bin="/opt/des/bin/des_node${id}"
+bin="/opt/des/bin/des_node_${problem}"
 if [ ! -x "$bin" ]; then
-    echo "this image has no binary for node ${id}:" >&2
+    echo "this image has no binary for the problem ${problem}:" >&2
     cat /opt/des/bin/BUILD_INFO >&2
-    echo "rebuild with DES_NUM_NODES >= ${id}" >&2
     exit 3
 fi
-nodes="$(sed -n 's/^DES_NUM_NODES=//p' /opt/des/bin/BUILD_INFO)"
-
-exec "$bin" "$id" "$nodes"
+exec "$bin" "$node"

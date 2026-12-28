@@ -1,91 +1,66 @@
 #!/usr/bin/env bash
 # =============================================================================
-# run-all.sh — the scaling sweep: FMS on 1, 2, 3, 4, 5, 6 and 7 containers
+# run-all.sh — run groups of scenarios and tabulate them
 # =============================================================================
-#   scripts/run-all.sh                     the sweep, once
-#   REPEAT=5 scripts/run-all.sh            the sweep, 5 times (mean ± sd)
-#   scripts/run-all.sh 1 2 7               only these node counts
-#   scripts/run-all.sh s5                  S5 isolated vs block partition, N = 1..7
-#   scripts/run-all.sh 4 4-s5              any scenario fms-<arg>
-#   scripts/run-all.sh sobrecarga          container overhead: N = 1, 2, 4, 7 as
-#                                          containers on the bridge (ponte), on
-#                                          the host's network (host) and as
-#                                          plain processes (nativo)
-#   scripts/run-all.sh perda               frame loss: 2 nodes at 1-30 %, 7 nodes
-#                                          at 1-10 % (scripts/loss.py)
+#   scripts/run-all.sh                 base: ct2, ct3, FMS; monolithic, local modular, localized
+#   scripts/run-all.sh plants          one container per plant component, its plant (encrypted) and controllers in it:
+#                                      ct2 .. ct5, FMS (DES_PLANTS_IN_NODES=1, timers DES_UNCTRL_MS)
+#   scripts/run-all.sh options         changed rows only; every node told every event
+#   scripts/run-all.sh scale           the localized controllers on 1 node .. one node per controller
+#   scripts/run-all.sh dualcore        two cores per plant unit (DES_CORES=2, two CPUs per container)
+#   scripts/run-all.sh loss            frame loss (5 and 10 %)
+#   scripts/run-all.sh plan            1000 steps of the planner, the stock topped up between events
+#   scripts/run-all.sh reads           fingerprints of the cells after every step (scripts/linkability.py)
+#   scripts/run-all.sh audit           runs whose every supervisor node is then audited (DES_AUDIT=1)
+#   scripts/run-all.sh cheat           nodes built to deviate at step 3: the audit must find it
+#   scripts/run-all.sh ct2-mono-1 ...  these scenarios
+#   REPEAT=3 scripts/run-all.sh fms    every scenario 3 times
 #
-# Every decryption takes 69 ms, as on an ESP32-S3 (compose.yaml default);
-# DES_EMU_SCALARMUL_MS=0 scripts/run-all.sh runs at the PC's own speed.
-#
-# Writes everything to results/<timestamp>-varredura/: one folder per run
-# (scripts/run.sh), plus escala.md / escala.json (scripts/scaling.py): time
-# per step against the number of containers, the speed-up over one container,
-# and the lower bound set by the busiest node's decryptions; and latencia.md /
-# latencia.csv (scripts/latency.py): per-step latency percentiles; and, for the
-# overhead scenarios, sobrecarga.md / sobrecarga.json (scripts/overhead.py).
+# Writes results/<timestamp>-<group>/: one folder per run (scripts/run.sh), and
+# tabela.md / tabela.json over all of them (scripts/table.py).
 # =============================================================================
-set -uo pipefail
-cd "$(dirname "$0")/.." || exit 2
+set -euo pipefail
+cd "$(dirname "$0")/.."
 
-names=()
-if (($#)); then
-    for a in "$@"; do
-        if [[ $a == s5 ]]; then
-            # S5 isolated against the block partition, same N side by side.
-            names+=(fms-1)
-            for n in 2 3 4 5 6; do names+=("fms-$n" "fms-$n-s5"); done
-            names+=(fms-7)
-        elif [[ $a == perda ]]; then
-            for p in 1 5 10 20 30; do names+=("fms-2-perda$p"); done
-            for p in 1 5 10; do names+=("fms-7-perda$p"); done
-        elif [[ $a == sobrecarga ]]; then
-            names+=(fms-1-ponte fms-1-nativo)
-            for n in 2 4 7; do names+=("fms-$n-ponte" "fms-$n-host" "fms-$n-nativo"); done
-        elif [[ $a =~ ^[0-9]+(-[a-z0-9]+)?$ ]]; then names+=("fms-$a")
-        else names+=("${a%.env}"); fi
-    done
-else
-    for n in 1 2 3 4 5 6 7; do names+=("fms-$n"); done
-fi
-repeat=${REPEAT:-1}
+group=${1:-base}
+case $group in
+  base) list=(ct2-mono-1 ct2-lmod-2 ct2-loc-2 ct3-mono-1 ct3-lmod-2 ct3-loc-3 fms-lmod-7 fms-loc-8
+              ct2-loc-2-priv ct3-loc-3-priv fms-loc-8-priv) ;;
+  plants) list=(ct2-loc-pl-4 ct3-loc-pl-6 ct4-loc-pl-8 ct5-loc-pl-10 fms-loc-pl-8) ;;
+  options) list=(ct2-loc-2-chg ct2-loc-2-all ct3-loc-3-chg ct3-loc-3-all fms-loc-8-chg fms-loc-8-all) ;;
+  scale) list=(ct2-loc-1 ct2-loc-2 ct2-loc-5 ct3-loc-1 ct3-loc-3 ct3-loc-7
+              fms-loc-1 fms-loc-2 fms-loc-4 fms-loc-8 fms-loc-16) ;;
+  dualcore) list=(ct2-loc-2-dc ct2-loc-5-dc ct3-loc-3-dc ct3-loc-7-dc fms-loc-8-dc fms-loc-16-dc) ;;
+  loss) list=(loss5-ct2-loc-2 loss10-ct2-loc-2 loss10-ct3-loc-3 loss10-fms-loc-8) ;;
+  plan) list=(plan-ct2-loc-2 plan-ct3-loc-3 plan-fms-loc-8 plan-ct3-mono-1) ;;
+  reads) list=(reads-ct3-mono-1 reads-ct3-loc-3 reads-ct3-loc-3-priv reads-fms-loc-8 reads-fms-loc-8-priv) ;;
+  reads-old) # the negative control of the reader's test: no fresh randomness in the stock, as before protocol 11
+        export DES_IMAGE=docker-des:nofresh
+        docker build -q --build-arg DES_NO_FRESH=1 -t docker-des:nofresh . >/dev/null
+        list=(reads-ct3-loc-3-priv reads-fms-loc-8-priv) ;;
+  audit) export DES_AUDIT=1
+        list=(ct2-mono-1 ct2-loc-2 ct3-loc-3-priv fms-loc-8-priv loss10-ct2-loc-2 plan-ct2-loc-2) ;;
+  cheat) # the supervisor nodes deviate at step 3; the plant's oracle and the audit must say so
+        export DES_AUDIT=1 DES_IMAGE=docker-des:cheat EXPECT_DEVIATION=1
+        docker build -q --build-arg DES_CHEAT=3 -t docker-des:cheat . >/dev/null   # always: a stale image would run old tables
+        list=(ct2-loc-2 fms-loc-8) ;;
+  *)    list=("$@"); group=custom ;;
+esac
 
-batch="results/$(date +%Y%m%d-%H%M%S)-varredura"
-mkdir -p "$batch"
-echo "emulação: DES_EMU_SCALARMUL_MS=${DES_EMU_SCALARMUL_MS:-69} ms  ·  repetições: $repeat  ·  saída: $batch"
+grep -qs "^auditor " secrets/pubs || python3 scripts/make_keys.py secrets
+docker image inspect docker-des:phe >/dev/null 2>&1 || docker compose build node0
 
-declare -A pass fail skip built
-for ((r = 1; r <= repeat; ++r)); do
-    for n in "${names[@]}"; do
-        f="scenarios/$n.env"
-        [[ -f $f ]] || { skip[$n]="no such scenario"; continue; }
-        echo; echo "################ $n  (repetição $r/$repeat)"
-        # Build each image once per sweep, not once per repetition.
-        if [[ -n ${built[$n]:-} ]]; then sb=1; else sb=${DES_SKIP_BUILD:-0}; fi
-        if QUIET=1 DES_SKIP_BUILD=$sb DES_RESULTS_DIR="$batch" scripts/run.sh "$f"; then
-            pass[$n]=$(( ${pass[$n]:-0} + 1 ))
-        else
-            fail[$n]=$(( ${fail[$n]:-0} + 1 ))
-        fi
-        built[$n]=1
+dir="results/$(date +%Y%m%d-%H%M%S)-$group"
+mkdir -p "$dir"
+fails=0
+for ((r = 1; r <= ${REPEAT:-1}; ++r)); do
+    for s in "${list[@]}"; do
+        echo "== [$r/${REPEAT:-1}] $s"
+        QUIET=1 DES_RESULTS_DIR="$dir" scripts/run.sh "scenarios/$s.env" > "$dir/.last.out" 2>&1 \
+            || { fails=$((fails + 1)); tail -3 "$dir/.last.out"; }
+        grep -E "^- step|^\*\*" "$dir/.last.out" || true
     done
 done
-
-echo; echo "================ vereditos"
-status=0
-for n in "${names[@]}"; do
-    if [[ -n ${skip[$n]:-} ]]; then printf '  %-22s %s\n' "$n" "${skip[$n]}"; continue; fi
-    p=${pass[$n]:-0}; x=${fail[$n]:-0}
-    printf '  %-22s %s\n' "$n" "$( ((x)) && echo "FAIL ($x de $((p + x)))" || echo "PASS ($p de $p)")"
-    ((x)) && status=1
-done
-echo
-python3 scripts/scaling.py "$batch" || status=1
-python3 scripts/latency.py "$batch" > /dev/null &&
-    echo "percentis de latência por passo: $batch/latencia.md"
-if compgen -G "$batch/*-fms-*-perda*" > /dev/null; then
-    python3 scripts/loss.py "$batch" || status=1
-fi
-if compgen -G "$batch/*-fms-*-ponte" > /dev/null; then
-    python3 scripts/overhead.py "$batch" || status=1
-fi
-exit $status
+rm -f "$dir/.last.out"
+python3 scripts/table.py "$dir"
+echo "== $fails run(s) with problems; everything in $dir"
