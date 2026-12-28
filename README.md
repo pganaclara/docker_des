@@ -46,8 +46,8 @@ O protocolo está em [`docs/arquitetura.md`](docs/arquitetura.md).
 
 ## Resultados
 
-Tudo em [`docs/resultados/`](docs/resultados/) (186 execuções, uma pasta por
-execução, com os logs; 3 repetições por cenário). **Só docker, nada emulado**:
+Todas as tabelas estão em [`docs/resultados.md`](docs/resultados.md) (186 execuções,
+3 repetições por cenário). **Só docker, nada emulado**:
 máquina virtual com 4 processadores, Docker 29.9, imagem Ubuntu 26.04 com
 mbedTLS 3.6, um processador por container, P-256. Os controladores são os do UltraDES
 depois do **filtro injetivo** (toda transição de evento é uma permutação; déficit 0
@@ -61,7 +61,7 @@ iguais às do supervisor de referência em claro**; 93 426 registros conferidos
 pela planta, 10 386 deles assinados. Nas 18 execuções auditadas (ct2, ct3 e FMS,
 com re-randomização, com 10 % de perda e com 1000 eventos) o auditor refez cada
 nó sem achar desvio; nós compilados para trapacear no passo 3 foram apontados no
-passo 3 e na linha certa nas 6 execuções (`*-cheat`).
+passo 3 e na linha certa nas 6 execuções (grupo `cheat`).
 
 ### 2. Os controladores localizados (UltraDES) e o filtro injetivo
 
@@ -126,10 +126,10 @@ do estoque de Enc(0).
 | 1 nó | 6,1 ± 0,3 | 18,7 ± 2,2 | 39,2 ± 0,6 |
 | por agente (2, 3, 8 nós) | 5,5 ± 1,2 | 9,5 ± 0,3 | 29,0 ± 1,5 |
 | um por nó (5, 7, 16 nós) | 6,6 ± 1,9 | 10,5 ± 1,1 | 32,9 ± 0,6 |
-| por agente, **duas threads por unidade** (`*-dc`) | 3,9 ± 0,3 | 9,2 ± 0,1 | 21,9 ± 0,8 |
+| por agente, **duas threads por unidade** (`+dc`) | 3,9 ± 0,3 | 9,2 ± 0,1 | 21,9 ± 0,8 |
 | um por nó, duas threads por unidade | 4,5 ± 0,5 | 9,4 ± 0,4 | 22,8 ± 1,3 |
-| todo evento para todo nó (`*-all`) | 5,7 ± 0,2 | 9,5 ± 0,8 | 28,6 ± 0,1 |
-| só as linhas alteradas (`*-chg`) | 3,3 ± 0,1 | 8,3 ± 0,4 | 13,9 ± 0,7 |
+| todo evento para todo nó (`+all`) | 5,7 ± 0,2 | 9,5 ± 0,8 | 28,6 ± 0,1 |
+| só as linhas alteradas (`+chg`) | 3,3 ± 0,1 | 8,3 ± 0,4 | 13,9 ± 0,7 |
 
 - Por evento, o localizado filtrado leva 62 % (ct3) e 31 % (FMS) menos que os
   modulares locais; no ct2 a diferença está dentro dos intervalos de confiança.
@@ -223,7 +223,7 @@ scripts/run-all.sh reads-old     # o mesmo sem a aleatoriedade nova (controle)
 scripts/run-all.sh audit         # cada nó auditado depois
 scripts/run-all.sh cheat         # nós que trapaceiam no passo 3: a auditoria acha
 REPEAT=3 scripts/run-all.sh base # cada cenário 3 vezes
-scripts/run.sh scenarios/fms-loc-8.env                 # um cenário, com os logs ao vivo
+scripts/run.sh fms-loc-8                               # um cenário, com os logs ao vivo
 python3 scripts/linkability.py results/<data>-reads    # duas leituras
 python3 scripts/timing.py results/<data>-base loc      # o tempo por evento
 python3 scripts/exposure.py                            # o que um nó expõe
@@ -234,19 +234,26 @@ tools/ultrades/run.sh                                  # refaz os localizados co
 
 ## Cenários
 
+Treze arquivos em `scenarios/`:
+
 | cenário | o que é |
 |---|---|
-| `{ct2,ct3,ct4,fms}-loc-pl-*` (e `ct5-loc-pl-10`) | **um container por componente da planta**, com ele (cifrado) e os seus controladores; planejador de 200 eventos, temporizador dos não controláveis |
-| `{ct2,ct3}-mono-1` | o monolítico num nó |
-| `ct2-lmod-2`, `ct3-lmod-2`, `fms-lmod-7` | os modulares locais, um por nó |
 | `ct2-loc-2`, `ct3-loc-3`, `fms-loc-8` | os localizados, um nó por cluster / máquina |
-| `*-priv` | com re-randomização e trabalho constante |
-| `*-chg`, `*-all` | linhas alteradas; todo evento para todo nó |
-| `ct2-loc-{1,5}`, `ct3-loc-{1,7}`, `fms-loc-{1,2,4,16}` | os localizados em mais ou menos nós |
-| `*-dc` | duas threads por unidade da planta, dois processadores por container |
-| `loss*-*` | perda de quadros |
-| `plan-*` | 1000 eventos do planejador; estoque de 1 passo com re-randomização (20 no monolítico) |
-| `reads-*` | impressões das células depois de cada passo |
+| `ct2-loc-pl-4`, `ct3-loc-pl-6`, `ct4-loc-pl-8`, `ct5-loc-pl-10`, `fms-loc-pl-8` | **um container por componente da planta**, com ele (cifrado) e os seus controladores; planejador e temporizador dos não controláveis |
+| `ct2-mono-1`, `ct3-mono-1` | o monolítico num nó |
+| `ct2-lmod-2`, `ct3-lmod-2`, `fms-lmod-7` | os modulares locais, um por nó |
+
+As variações são opções somadas ao nome, por exemplo `scripts/run.sh fms-loc-8+priv+loss10`:
+
+| opção | o que faz |
+|---|---|
+| `priv` | re-randomização e trabalho constante, estoque de 1 passo |
+| `chg`, `all` | só as linhas alteradas; todo evento para todo nó |
+| `nK` | os localizados em K nós (de 1 até um por controlador) |
+| `dc` | duas threads por unidade da planta, dois processadores por container |
+| `lossP` | P % dos quadros perdidos |
+| `plan` | 1000 eventos do planejador |
+| `reads` | testa quem lê a memória inteira de um nó |
 
 ## Parâmetros
 
@@ -281,10 +288,10 @@ docker_des/
 │                no UltraDES, filtro injetivo, verificação; o notebook do PHE-SCT),
 │                check/ (conferência independente em Python puro)
 ├── src/         des_container_main.cpp (um nó), des_audit.cpp (o auditor)
-├── scenarios/   os cenários
+├── scenarios/   os 13 cenários; as variações são opções do run.sh
 ├── scripts/     run.sh, run-all.sh, summarize.py, table.py, linkability.py, timing.py,
 │                exposure.py, make_keys.py, install-docker-wsl.sh
-└── docs/        arquitetura.md, exposicao.md, literatura.md, resultados/
+└── docs/        arquitetura.md, exposicao.md, literatura.md, resultados.md
 ```
 
 ## Versões anteriores

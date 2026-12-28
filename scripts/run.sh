@@ -2,8 +2,18 @@
 # =============================================================================
 # run.sh — run and summarise one scenario
 # =============================================================================
-#   scripts/run.sh scenarios/fms-lmod-7.env
-#   QUIET=1 scripts/run.sh scenarios/ct2-mono-1.env   no live log, summary only
+#   scripts/run.sh fms-loc-8                          scenarios/fms-loc-8.env
+#   scripts/run.sh fms-loc-8+priv+loss10              the same with options, in any order:
+#       priv     every cell re-randomized at every step, constant work, stock of one step
+#       chg      only the rows of the controllers that the event moved
+#       all      every node is told every event
+#       dc       two threads per plant unit, two processors per container
+#       nK       the controllers on K nodes (1 .. one per controller)
+#       lossP    P % of the received frames dropped
+#       plan     1000 events of the planner, the stock topped up between events
+#       reads    the reader of a node's whole memory (scripts/linkability.py)
+#   DRY=1 scripts/run.sh ...                          only print the variables
+#   QUIET=1 scripts/run.sh ct2-mono-1                 no live log, summary only
 #   DES_BUILD=1 scripts/run.sh ...                    build the image first
 #   DES_RESULTS_DIR=dir scripts/run.sh ...            write under dir/ instead of results/
 #   DES_AUDIT=1 scripts/run.sh ...                    the plant keeps its transcript (run.bin) and,
@@ -23,7 +33,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scenario=${1:?usage: scripts/run.sh scenarios/<name>.env}
+name=$(basename "${1:?usage: scripts/run.sh <scenario>[+option...]}" .env)
+IFS=+ read -ra options <<< "$name"
+scenario=scenarios/${options[0]}.env
 [[ -f $scenario ]] || { echo "no such scenario: $scenario" >&2; exit 2; }
 
 # The scenario, then whatever the caller set on the command line wins.
@@ -32,14 +44,32 @@ vars=(DES_PROBLEM DES_FAMILY DES_SUP_NODES DES_NODE_MAP DES_STEPS DES_SEED DES_P
       DES_LOSS_PCT DES_LINGER_MS DES_RUN_TIMEOUT_S DES_CPUS)
 declare -A over=()
 for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && over[$v]=${!v}; done
-set -a; source "$scenario"; set +a
+set -a; source "$scenario"
+for o in "${options[@]:1}"; do
+    case $o in
+      priv)  DES_RERAND=1 DES_CONSTWORK=1 ;;
+      chg)   DES_CHANGED_ROWS=1 ;;
+      all)   DES_LOCAL_EVENTS=0 ;;
+      dc)    DES_CORES=2 DES_CPUS=2 ;;
+      reads) DES_DUMP=1 ;;
+      plan)  DES_STEPS=1000 DES_POOL_STEPS=20
+             case $DES_PROBLEM in cluster_tool_2) DES_SEED=11 ;; cluster_tool_3) DES_SEED=12 ;; *) DES_SEED=17 ;; esac ;;
+      loss[0-9]*) DES_LOSS_PCT=${o#loss} ;;
+      n[0-9]*) DES_SUP_NODES=${o#n}
+             if (( DES_SUP_NODES > 4 )); then DES_NODE_MAP=$(seq -s, "$DES_SUP_NODES"); fi ;;
+      *) echo "no such option: $o" >&2; exit 2 ;;
+    esac
+done
+[[ ${DES_STEPS:-0} == 1000 && ${DES_RERAND:-0} == 1 ]] && DES_POOL_STEPS=1
+set +a
 for v in "${!over[@]}"; do export "$v=${over[$v]}"; done
 M=${DES_SUP_NODES:?the scenario does not set DES_SUP_NODES}
 (( M >= 1 && M <= 16 )) || { echo "compose.yaml defines node0..node16: DES_SUP_NODES must be 1..16" >&2; exit 2; }
 
 grep -qs "^auditor " secrets/pubs || python3 scripts/make_keys.py secrets
 
-name=$(basename "$scenario" .env)
+if [[ ${DRY:-0} == 1 ]]; then for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && echo "$v=${!v}"; done; exit 0; fi
+
 out="${DES_RESULTS_DIR:-results}/$(date +%Y%m%d-%H%M%S)-$name"
 mkdir -p "$out"
 { for v in "${vars[@]}" EXPECT_DEVIATION; do [[ -n ${!v+x} ]] && echo "$v=${!v}"; done; } > "$out/scenario.env"
